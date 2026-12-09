@@ -1,0 +1,9 @@
+RewriteEngine On
+RewriteCond %{HTTP_HOST} ^admin\.saccommunity\.com$ [NC]
+RewriteRule ^$ https://admin.saccommunity.com/admin/ [R=302,L]
+RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+RewriteRule ^php-api/?(.*)$ php/index.php?__api_path=/$1 [QSA,END]
+
+<FilesMatch "^\.env">
+  Require all denied
+</FilesMatch>

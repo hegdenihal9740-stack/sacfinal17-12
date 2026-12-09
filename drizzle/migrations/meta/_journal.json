@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1796621981846,
+      "tag": "0000_import_sac_schema",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796622461936,
+      "tag": "0001_fix_sac_schema_and_functions",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796708861936,
+      "tag": "0002_harden_admin_grant_media_bucket",
+      "breakpoints": true
+    }
+  ]
+}

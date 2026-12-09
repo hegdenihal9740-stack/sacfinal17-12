@@ -1,0 +1,105 @@
+{
+  "source": "code-archive",
+  "artifact": "archive-to-app-main.zip",
+  "project": "SAC COMMUNITY",
+  "capabilities": [
+    {
+      "capability": "code",
+      "source": "TanStack Start v1 + React 19 + Tailwind v4 + GSAP + shadcn/ui (21 routes, components, assets, tests)",
+      "outcome": "migrate",
+      "status": "verified",
+      "next_action": "None — build OK, 43/43 tests passed, desktop and mobile routes verified."
+    },
+    {
+      "capability": "schema",
+      "source": "PostgreSQL schema via drizzle/migrations/0000-0005 (14 tables, app_role enum, triggers, RLS, claim_legacy_account RPC)",
+      "outcome": "migrate",
+      "status": "verified",
+      "next_action": "None — applied as drizzle/migrations/0000_import_sac_schema.sql with 12 catalog events and clean linter."
+    },
+    {
+      "capability": "records",
+      "source": "No application table record export attached; 12 catalog events present in initial SQL migration",
+      "outcome": "migrate",
+      "status": "pending",
+      "next_action": "Request CSV or JSON exports of existing application tables from the user's previous database dashboard after preview."
+    },
+    {
+      "capability": "auth_identities",
+      "source": "Email/password + Google OAuth + legacy_users first-login claiming flow",
+      "outcome": "migrate",
+      "status": "pending",
+      "next_action": "Enable Lovable Cloud auth and Google sign-in; request existing user export (email addresses and original user IDs) after preview."
+    },
+    {
+      "capability": "authorization",
+      "source": "user_roles table (member, organizer, verified_organizer, admin), RLS policies, server-side role enforcement in /api/v1/*",
+      "outcome": "migrate",
+      "status": "verified",
+      "next_action": "None — verified 401 unauthenticated, 403 non-admin on /api/v1/sac/admin/events, and 409 booked-event delete guard."
+    },
+    {
+      "capability": "uploaded_file_bytes",
+      "source": "Private 'media' storage bucket + media_files metadata table served through /api/v1/media/:id and signed URLs",
+      "outcome": "migrate",
+      "status": "pending",
+      "next_action": "Private 'media' bucket created and upload/serving verified; existing uploaded files remain pending if any exist in the previous database."
+    },
+    {
+      "capability": "external_providers",
+      "source": "None detected beyond Lovable Cloud and Google OAuth",
+      "outcome": "none",
+      "status": "not_applicable",
+      "next_action": "No external third-party payment, email, or analytics providers detected."
+    },
+    {
+      "capability": "public_endpoints",
+      "source": "Same-origin server API route /api/v1/$ handling auth, events, likes, saves, follows, profiles, bookings, admin, and media",
+      "outcome": "migrate",
+      "status": "verified",
+      "next_action": "None — verified public and authenticated CRUD, likes, saves, bookings, cancellations, and media endpoints."
+    },
+    {
+      "capability": "callbacks",
+      "source": "Google OAuth callback (/login) and password reset callback (/reset-password)",
+      "outcome": "migrate",
+      "status": "verified",
+      "next_action": "Google OAuth and email/password auth enabled in Lovable Cloud; /login and /reset-password verified."
+    },
+    {
+      "capability": "webhooks",
+      "source": "None detected",
+      "outcome": "none",
+      "status": "not_applicable",
+      "next_action": "No webhooks detected in source archive."
+    },
+    {
+      "capability": "schedules",
+      "source": "None detected (only template cron-auth helper present, unused)",
+      "outcome": "none",
+      "status": "not_applicable",
+      "next_action": "No scheduled jobs detected in source archive."
+    },
+    {
+      "capability": "secrets",
+      "source": "Only platform-managed Lovable Cloud credentials (.env excluded from inspection)",
+      "outcome": "none",
+      "status": "not_applicable",
+      "next_action": "No user-owned external secrets required."
+    },
+    {
+      "capability": "cutover",
+      "source": "Single-app Lovable Cloud deployment",
+      "outcome": "migrate",
+      "status": "pending",
+      "next_action": "Publish app and connect custom domain if applicable after data import."
+    },
+    {
+      "capability": "verification",
+      "source": "Vitest suite, build/typecheck, Playwright UI & API CRUD checks, auth/legacy-claim verification",
+      "outcome": "migrate",
+      "status": "pending",
+      "next_action": "App code, schema, API CRUD, and media upload verified with a test user; legacy-user import claiming remains pending until existing user exports are provided."
+    }
+  ]
+}
