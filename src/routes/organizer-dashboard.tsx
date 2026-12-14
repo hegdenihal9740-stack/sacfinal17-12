@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { apiRequest } from "@/lib/api";
-import { useSacAuth } from "@/lib/auth";
+import { isBusinessAccount, useSacAuth } from "@/lib/auth";
 
 type EventAnalytics = {
   id: string;
@@ -37,7 +37,7 @@ function OrganizerDashboardPage() {
 
   useEffect(() => {
     if (!ready) return;
-    if (!account) {
+    if (!account || !isBusinessAccount(account)) {
       setEvents([]);
       setLoading(false);
       return;
@@ -61,7 +61,7 @@ function OrganizerDashboardPage() {
     return () => {
       active = false;
     };
-  }, [ready, account?.id, reloadKey]);
+  }, [ready, account, reloadKey]);
 
   const totals = events.reduce(
     (result, event) => ({
@@ -72,6 +72,7 @@ function OrganizerDashboardPage() {
     }),
     { registrations: 0, tickets: 0, pending: 0, confirmed: 0 },
   );
+  const canListEvents = isBusinessAccount(account);
 
   return (
     <div className="min-h-[100svh] bg-background px-4 pb-16 pt-20 text-foreground sm:px-6 lg:px-8">
@@ -84,9 +85,9 @@ function OrganizerDashboardPage() {
               Track registrations and tickets booked for events you have listed on SAC.
             </p>
           </div>
-          <Link to="/list-event" className="inline-flex min-h-11 items-center bg-primary px-4 text-xs font-bold uppercase tracking-[0.12em] text-primary-foreground">
+          {canListEvents && <Link to="/list-event" className="inline-flex min-h-11 items-center bg-primary px-4 text-xs font-bold uppercase tracking-[0.12em] text-primary-foreground">
             List an event
-          </Link>
+          </Link>}
         </div>
 
         {!ready || loading ? (
@@ -97,6 +98,11 @@ function OrganizerDashboardPage() {
             <Link to="/login" className="mt-4 inline-flex min-h-11 items-center border border-border px-4 text-xs font-bold uppercase tracking-[0.12em] hover:border-primary hover:text-primary">
               Sign in
             </Link>
+          </div>
+        ) : !canListEvents ? (
+          <div className="mt-8 rounded-lg border border-border bg-card p-6">
+            <p className="font-semibold">Business account required.</p>
+            <p className="mt-2 text-sm text-muted-foreground">Personal accounts can browse events but cannot manage event listings.</p>
           </div>
         ) : error ? (
           <div className="mt-8 rounded-lg border border-destructive/30 bg-card p-6">

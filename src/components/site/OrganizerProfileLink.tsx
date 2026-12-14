@@ -6,7 +6,7 @@ export function OrganizerProfileLink({
   className = "",
 }: {
   userId: string;
-  username?: string | null;
+  username?: string | null | undefined;
   className?: string;
 }) {
   return (

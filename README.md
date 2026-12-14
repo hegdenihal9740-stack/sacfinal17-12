@@ -77,7 +77,7 @@ The local Vite proxy does not exist in production. Build a cPanel package with:
 npm run build:cpanel
 ```
 
-This project has a Node-rendered frontend, so do not replace the live frontend with `.output/public` (it contains assets and the PHP overlay, not a standalone `index.html`). Copy `.output/public/php` into the cPanel document root used by the app (usually `public_html/php`). Preserve the existing `.htaccess`/Passenger configuration, and add this rewrite near its top, before its Node/frontend fallback:
+This project has a Node-rendered frontend, so do not replace the live frontend with `.output/public` (it contains assets and the PHP overlay, not a standalone `index.html`). Copy `.output/public/php` into the cPanel document root used by the app (usually `public_html/php`). Preserve the existing `.htaccess`/Passenger configuration and its HTTP-to-HTTPS redirect; the PHP API allows production browser requests from HTTPS origins. Add this rewrite near its top, before its Node/frontend fallback:
 
 ```apache
 RewriteEngine On

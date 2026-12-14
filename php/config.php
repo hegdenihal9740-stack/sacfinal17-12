@@ -13,6 +13,12 @@ $allowedEnvKeys = [
     'SAC_APP_URL',
     'SAC_API_URL',
     'SAC_MAIL_FROM',
+    'SAC_MAIL_FROM_NAME',
+    'SAC_MAIL_HOST',
+    'SAC_MAIL_PORT',
+    'SAC_MAIL_USERNAME',
+    'SAC_MAIL_PASSWORD',
+    'SAC_MAIL_ENCRYPTION',
     'SAC_GOOGLE_CLIENT_ID',
     'SAC_GOOGLE_CLIENT_SECRET',
     'SAC_GOOGLE_REDIRECT_URI',
@@ -114,7 +120,13 @@ define('ADMIN_LOGIN_KEY', getenv('SAC_ADMIN_KEY') ?: '');
 define('MEDIA_SIGNING_KEY', getenv('SAC_MEDIA_SIGNING_KEY') ?: '');
 define('APP_URL', $appUrl);
 define('API_BASE_URL', $apiBaseUrl);
-define('MAIL_FROM', getenv('SAC_MAIL_FROM') ?: 'no-reply@localhost');
+define('MAIL_FROM', getenv('SAC_MAIL_FROM') ?: '');
+define('MAIL_FROM_NAME', getenv('SAC_MAIL_FROM_NAME') ?: 'SAC COMMUNITY');
+define('MAIL_HOST', getenv('SAC_MAIL_HOST') ?: '');
+define('MAIL_PORT', (int) (getenv('SAC_MAIL_PORT') ?: '587'));
+define('MAIL_USERNAME', getenv('SAC_MAIL_USERNAME') ?: '');
+define('MAIL_PASSWORD', getenv('SAC_MAIL_PASSWORD') ?: '');
+define('MAIL_ENCRYPTION', strtolower(getenv('SAC_MAIL_ENCRYPTION') ?: 'tls'));
 define('GOOGLE_OAUTH_CLIENT_ID', getenv('SAC_GOOGLE_CLIENT_ID') ?: '');
 define('GOOGLE_OAUTH_CLIENT_SECRET', getenv('SAC_GOOGLE_CLIENT_SECRET') ?: '');
 define('GOOGLE_OAUTH_REDIRECT_URI', getenv('SAC_GOOGLE_REDIRECT_URI') ?: API_BASE_URL . '/auth/google/callback');

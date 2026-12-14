@@ -10,6 +10,8 @@ export const DOMAINS = ["Sports", "Arts", "Culture", "Gaming", "Other"] as const
 export type Achievement = { title: string; event: string; year: string; detail: string };
 export type CommunityProfileData = {
   username?: string;
+  followersCount?: number;
+  followingCount?: number;
   photo?: string | undefined;
   name: string;
   type: CommunityType;

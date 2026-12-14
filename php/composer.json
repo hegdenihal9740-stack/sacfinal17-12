@@ -1,0 +1,8 @@
+{
+  "name": "sac-community/php-api",
+  "description": "PHP API dependencies for SAC Community",
+  "private": true,
+  "require": {
+    "phpmailer/phpmailer": "^7.4"
+  }
+}

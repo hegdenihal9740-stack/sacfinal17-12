@@ -58,7 +58,7 @@ function EventImageCarousel({ images, name }: { images: string[]; name: string }
         else showPhoto((activeIndex - 1 + images.length) % images.length, "previous");
       }}
       onPointerCancel={() => { pointerStart.current = null; }}
-      className="relative mx-auto aspect-[3/4] w-full max-w-[min(100vw,63.75svh)] touch-pan-y select-none overflow-hidden bg-ink md:max-w-none"
+      className="relative mx-auto aspect-[3/4] w-full max-w-[min(100vw,63.75svh)] touch-pan-y select-none overflow-hidden bg-ink md:w-[94%]"
     >
       {transition ? (
         <>
@@ -201,6 +201,7 @@ function EventDetail() {
   const organizerVerified = isSubmittedEvent && e.verifiedOrganizer === true;
   const locationHref = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${e.venue}, ${e.city}, ${e.state}`)}`;
   const images = e.gallery?.length ? e.gallery : e.img ? [e.img] : [];
+  const hasImages = images.length > 0;
   const fallbackTier: EventTicketTier = { type: "general", label: "General", price: e.price };
   const ticketTiers = e.ticketTiers?.length ? e.ticketTiers : [fallbackTier];
   const selectedTier = ticketTiers.find((tier) => tier.type === selectedTicketType) ?? ticketTiers[0]!;
@@ -222,30 +223,85 @@ function EventDetail() {
 
   return (
     <>
-      <div className={cn("mx-auto grid max-w-[1480px] items-center gap-5 px-5 pt-2 md:gap-8 md:px-8 md:pt-5 lg:gap-12", images.length > 0 ? "md:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]" : "md:grid-cols-1")}>
-        <div className="min-w-0">
-          {images.length > 0 && <EventImageCarousel key={slug} images={images} name={e.name} />}
-          <div className="mt-3"><EventLikeButton slug={e.slug} /></div>
+      <div className={cn("mx-auto grid max-w-[1480px] items-start gap-3 px-5 pt-16 pb-8 md:gap-5 md:px-8 md:pt-20 md:pb-10 lg:gap-6", hasImages ? "md:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]" : "md:grid-cols-1")}>
+        <div className={cn("contents", hasImages && "md:col-start-1 md:row-start-1 md:flex md:min-w-0 md:flex-col md:gap-4")}>
+          <div className={cn("order-1 min-w-0", hasImages && "md:order-none")}>
+            {images.length > 0 && <EventImageCarousel key={slug} images={images} name={e.name} />}
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <EventLikeButton slug={e.slug} />
+              {e.organizerUserId && <OrganizerProfileLink userId={e.organizerUserId} username={e.organizerUsername} className="text-sm text-primary" />}
+            </div>
+          </div>
+
+          <aside className={cn("order-3 mx-auto w-full max-w-[320px]", hasImages && "md:order-none")}>
+            <div className="border-2 border-foreground p-4">
+              <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-muted-foreground">Tickets from</p>
+              <p className="font-display text-6xl text-primary">{formatPrice(e.price)}</p>
+              {ticketTiers.length > 1 && (
+                <fieldset className="mt-4 space-y-2">
+                  <legend className="text-[11px] font-bold uppercase tracking-[0.16em] text-muted-foreground">Choose ticket type</legend>
+                  {ticketTiers.map((tier) => (
+                    <label key={tier.type} className="flex cursor-pointer items-center justify-between gap-3 border p-3 text-sm">
+                      <span className="flex items-center gap-2">
+                        <input
+                          type="radio"
+                          name="ticketType"
+                          value={tier.type}
+                          checked={selectedTier.type === tier.type}
+                          onChange={() => setSelectedTicketType(tier.type)}
+                          className="accent-primary"
+                        />
+                        {tier.label}
+                      </span>
+                      <span className="font-semibold">{formatPrice(tier.price)}</span>
+                    </label>
+                  ))}
+                </fieldset>
+              )}
+              {e.registrationLink && (
+                <a href={e.registrationLink} target="_blank" rel="noreferrer" className="mt-3 block border border-primary py-3 text-center text-[12px] font-bold uppercase tracking-[0.16em] text-primary">Organizer registration</a>
+              )}
+              {(!e.registrationLink || e.ticketTiers?.length) && (
+                <button type="button" onClick={bookEvent} className="mt-3 block w-full bg-primary py-3 text-center text-[12px] font-bold uppercase tracking-[0.16em] text-primary-foreground">
+                  {e.price === 0 ? "Register free" : `Request ${selectedTier.label} ticket`}
+                </button>
+              )}
+              {notice && <p role="status" className="mt-3 text-sm text-muted-foreground">{notice}</p>}
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  aria-pressed={isSaved}
+                  onClick={() => {
+                    if (!account) {
+                      localStorage.setItem(AUTH_RETURN_KEY, window.location.pathname);
+                      window.location.assign("/login");
+                      return;
+                    }
+                    void toggleSaved(e.slug).then(() => setNotice("")).catch((error) => {
+                      setNotice(error instanceof Error ? error.message : "Could not update your saved events.");
+                    });
+                  }}
+                  className={`flex items-center justify-center gap-2 border py-3 text-[11px] font-bold uppercase tracking-[0.14em]${isSaved ? " text-primary" : ""}`}
+                ><Bookmark className={`h-4 w-4${isSaved ? " fill-current" : ""}`} /> {isSaved ? "Saved" : "Save"}</button>
+                <button onClick={() => navigator.share?.({ title: e.name, url: location.href })} className="flex items-center justify-center gap-2 border py-3 text-[11px] font-bold uppercase tracking-[0.14em]"><Share2 className="h-4 w-4" /> Share</button>
+              </div>
+            </div>
+          </aside>
         </div>
 
-        <section className="py-2 md:py-4">
+        <section className={cn("order-2 min-w-0", hasImages && "md:col-start-2 md:row-start-1 md:order-none")}>
           <Link to="/events" className="mb-3 inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.2em] text-muted-foreground hover:text-foreground sm:mb-4"><ArrowLeft className="h-4 w-4" /> All events</Link>
           <p className="text-[11px] font-bold uppercase tracking-[0.28em] text-primary">{e.category} · {e.mode}</p>
-          <h1 className="mt-2 max-w-5xl font-display text-[7vw] md:text-[3.5vw] xl:text-[56px]">{e.name}</h1>
+          <h1 className="mt-2 max-w-5xl font-sans text-[7vw] font-extrabold uppercase leading-[1.05] tracking-tight md:text-[3.5vw] xl:text-[56px]">{e.name}</h1>
           <div className="mt-2 flex flex-wrap items-center gap-2 text-sm font-semibold text-muted-foreground"><BadgeCheck className="h-4 w-4 shrink-0 text-primary" /> {e.organizer} · {organizerVerified ? "Verified organizer" : "Organizer-submitted"}{e.organizerUserId && <OrganizerProfileLink userId={e.organizerUserId} username={e.organizerUsername} className="text-primary" />}</div>
           <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 border-y py-3">
             <p className="flex min-w-0 items-start gap-2"><CalendarDays className="mt-1 h-4 w-4 shrink-0 text-primary" /><span className="min-w-0"><b className="block text-sm">{e.date}</b><span className="text-xs text-muted-foreground">Date</span></span></p>
             <p className="flex min-w-0 items-start gap-2"><Clock className="mt-1 h-4 w-4 shrink-0 text-primary" /><span className="min-w-0"><b className="block text-sm">{e.time}</b><span className="text-xs text-muted-foreground">Start time</span></span></p>
             <p className="col-span-2 flex min-w-0 items-start gap-2"><MapPin className="mt-1 h-4 w-4 shrink-0 text-primary" /><span className="min-w-0"><a href={locationHref} target="_blank" rel="noreferrer" className="block break-words text-sm font-bold underline decoration-transparent underline-offset-4 hover:text-primary hover:decoration-current [overflow-wrap:anywhere]">{e.venue}</a><span className="text-xs text-muted-foreground">{e.city}, {e.state}</span></span></p>
           </div>
-        </section>
-      </div>
-
-      <div className="mx-auto grid max-w-[1480px] gap-5 px-5 pt-4 pb-5 md:grid-cols-[minmax(0,1fr)_280px] md:gap-6 md:px-8 md:pt-6 md:pb-8 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-10">
-        <div>
-          <div className="grid items-start gap-x-6 gap-y-3 sm:grid-cols-2">
-            <div className="sm:col-span-2">
-              <h2 className="font-display text-2xl">About</h2>
+          <div className="mt-4 grid items-start gap-x-6 gap-y-3 xl:grid-cols-2">
+            <div className="xl:col-span-2">
+              <h2 className="font-sans text-xl font-bold tracking-tight sm:text-2xl">About</h2>
               <p className="mt-2 w-full max-w-[75ch] text-left text-base leading-6 text-muted-foreground sm:text-[17px]">{e.description}</p>
             </div>
             {[
@@ -257,7 +313,7 @@ function EventDetail() {
               ["Availability", e.availability],
             ].some(([, values]) => values?.length) && (
               <div>
-                <h2 className="font-display text-2xl">Event details</h2>
+                <h2 className="font-sans text-xl font-bold tracking-tight sm:text-2xl">Event details</h2>
                 <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1">
                   {([
                     ["Audience", e.audiences],
@@ -276,80 +332,27 @@ function EventDetail() {
               </div>
             )}
             <div>
-              <h2 className="font-display text-2xl">Schedule</h2>
-              <div className="mt-2 grid grid-cols-2 gap-x-3 border-t">
+              <h2 className="font-sans text-xl font-bold tracking-tight sm:text-2xl">Schedule</h2>
+              <div className="mt-2 grid grid-cols-1 gap-x-3 border-t">
                 {schedule.map(([a, b]) => (
-                  <div key={a} className="flex justify-between border-b py-2 text-sm"><span className="font-semibold">{a}</span><span className="text-muted-foreground">{b}</span></div>
+                  <div key={a} className="flex min-w-0 justify-between gap-2 border-b py-2 text-sm"><span className="font-semibold">{a}</span><span className="shrink-0 text-muted-foreground">{b}</span></div>
                 ))}
               </div>
             </div>
             <div>
-              <h2 className="font-display text-2xl">Venue</h2>
+              <h2 className="font-sans text-xl font-bold tracking-tight sm:text-2xl">Venue</h2>
               <p className="mt-2 text-sm text-muted-foreground">{e.venue}, {e.city}, {e.state}, India.</p>
               <a href={locationHref} target="_blank" rel="noreferrer" className="mt-2 inline-block text-sm font-semibold text-primary underline underline-offset-4">Open live location</a>
             </div>
-            <div className="bg-muted p-3 sm:col-span-2">
+            <div className="bg-muted p-3 xl:col-span-2">
               <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-muted-foreground">Organizer</p>
-              <p className="mt-1 flex min-w-0 flex-wrap items-center gap-2 break-words font-display text-2xl">{e.organizer} <BadgeCheck className="h-5 w-5 shrink-0 text-primary" /></p>
+              <p className="mt-1 break-words font-display text-2xl">{e.organizer}</p>
               {e.organizerUserId && <p className="mt-2"><OrganizerProfileLink userId={e.organizerUserId} username={e.organizerUsername} className="text-sm text-primary" /></p>}
+              {e.organizerUserId && <p className="mt-1 break-all text-xs text-muted-foreground"><span className="font-semibold">User ID:</span> {e.organizerUserId}</p>}
               <p className="mt-1 text-sm text-muted-foreground">{organizerVerified ? "Verified by SAC COMMUNITY" : "Published by the event organiser"}</p>
             </div>
           </div>
-        </div>
-        <aside className="md:sticky md:top-20 md:self-start">
-          <div className="border-2 border-foreground p-4">
-            <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-muted-foreground">Tickets from</p>
-            <p className="font-display text-6xl text-primary">{formatPrice(e.price)}</p>
-            {ticketTiers.length > 1 && (
-              <fieldset className="mt-4 space-y-2">
-                <legend className="text-[11px] font-bold uppercase tracking-[0.16em] text-muted-foreground">Choose ticket type</legend>
-                {ticketTiers.map((tier) => (
-                  <label key={tier.type} className="flex cursor-pointer items-center justify-between gap-3 border p-3 text-sm">
-                    <span className="flex items-center gap-2">
-                      <input
-                        type="radio"
-                        name="ticketType"
-                        value={tier.type}
-                        checked={selectedTier.type === tier.type}
-                        onChange={() => setSelectedTicketType(tier.type)}
-                        className="accent-primary"
-                      />
-                      {tier.label}
-                    </span>
-                    <span className="font-semibold">{formatPrice(tier.price)}</span>
-                  </label>
-                ))}
-              </fieldset>
-            )}
-            {e.registrationLink && (
-              <a href={e.registrationLink} target="_blank" rel="noreferrer" className="mt-3 block border border-primary py-3 text-center text-[12px] font-bold uppercase tracking-[0.16em] text-primary">Organizer registration</a>
-            )}
-            {(!e.registrationLink || e.ticketTiers?.length) && (
-              <button type="button" onClick={bookEvent} className="mt-3 block w-full bg-primary py-3 text-center text-[12px] font-bold uppercase tracking-[0.16em] text-primary-foreground">
-                {e.price === 0 ? "Register free" : `Request ${selectedTier.label} ticket`}
-              </button>
-            )}
-            {notice && <p role="status" className="mt-3 text-sm text-muted-foreground">{notice}</p>}
-            <div className="mt-2 grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                aria-pressed={isSaved}
-                onClick={() => {
-                  if (!account) {
-                    localStorage.setItem(AUTH_RETURN_KEY, window.location.pathname);
-                    window.location.assign("/login");
-                    return;
-                  }
-                  void toggleSaved(e.slug).then(() => setNotice("")).catch((error) => {
-                    setNotice(error instanceof Error ? error.message : "Could not update your saved events.");
-                  });
-                }}
-                className={`flex items-center justify-center gap-2 border py-3 text-[11px] font-bold uppercase tracking-[0.14em]${isSaved ? " text-primary" : ""}`}
-              ><Bookmark className={`h-4 w-4${isSaved ? " fill-current" : ""}`} /> {isSaved ? "Saved" : "Save"}</button>
-              <button onClick={() => navigator.share?.({ title: e.name, url: location.href })} className="flex items-center justify-center gap-2 border py-3 text-[11px] font-bold uppercase tracking-[0.14em]"><Share2 className="h-4 w-4" /> Share</button>
-            </div>
-          </div>
-        </aside>
+        </section>
       </div>
     </>
   );

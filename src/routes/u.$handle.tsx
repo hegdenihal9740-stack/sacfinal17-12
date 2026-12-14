@@ -1,9 +1,11 @@
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { ArrowLeft, ArrowUpRight, BadgeCheck, CalendarDays, Grid3X3, MapPin } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, BadgeCheck, CalendarDays, CalendarPlus, Grid3X3, MapPin } from "lucide-react";
 import { EventArtwork } from "@/components/site/EventArtwork";
 import type { SacEvent } from "@/lib/data";
 import { loadPublicOrganizerProfile } from "@/lib/event-listings";
+import { isFollowing, toggleFollow, useExploreState } from "@/lib/explore-service";
+import { AUTH_RETURN_KEY, isBusinessAccount, useSacAuth } from "@/lib/auth";
 
 export const Route = createFileRoute("/u/$handle")({
   head: () => ({
@@ -86,9 +88,13 @@ function OrganizerEventTile({ event }: { event: SacEvent }) {
 function OrganizerProfilePage() {
   const { handle } = Route.useParams();
   const router = useRouter();
+  const auth = useSacAuth();
+  const explore = useExploreState();
   const [result, setResult] = useState<Awaited<ReturnType<typeof loadPublicOrganizerProfile>> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [followError, setFollowError] = useState("");
+  const [updatingFollow, setUpdatingFollow] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -107,6 +113,29 @@ function OrganizerProfilePage() {
   const back = () => (window.history.length > 1 ? router.history.back() : void router.navigate({ to: "/" }));
   const eventCount = result?.events.length ?? 0;
   const organizerCategories = [...new Set(result?.events.map((event) => event.category) ?? [])];
+  const followTarget = result?.profile.username || result?.profile.id || handle;
+  const connected = isFollowing(explore, followTarget);
+  const isOwner = auth.account?.id === result?.profile.id;
+  const canListEvents = auth.ready && (!auth.account || isBusinessAccount(auth.account));
+
+  const handleFollowToggle = async () => {
+    if (!result || !auth.account || updatingFollow) return;
+    setUpdatingFollow(true);
+    setFollowError("");
+    try {
+      const { connectionsCount, connectedCount, connectCount, notificationsAvailable } = await toggleFollow(followTarget);
+      setResult((current) => current
+        ? { ...current, profile: { ...current.profile, connectionsCount, connectedCount, connectCount } }
+        : current);
+      if (!notificationsAvailable) {
+        setFollowError("Connection saved, but notification alerts need the database setup to be completed.");
+      }
+    } catch (cause) {
+      setFollowError(cause instanceof Error ? cause.message : "Could not update your connections.");
+    } finally {
+      setUpdatingFollow(false);
+    }
+  };
 
   return (
     <div className="min-h-[100svh] bg-gradient-to-b from-muted/45 via-background to-background px-4 pb-16 text-foreground sm:px-6">
@@ -127,6 +156,16 @@ function OrganizerProfilePage() {
             SAC <span className="text-primary">COMMUNITY</span>
           </Link>
           <span className="ml-auto hidden text-xs font-medium text-muted-foreground sm:block">Organizer profile</span>
+          {canListEvents && (
+            <Link
+              to="/list-event"
+              aria-label="List an event"
+              className="ml-auto inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-full bg-primary px-3 text-[10px] font-bold uppercase text-primary-foreground transition-opacity hover:opacity-90 sm:ml-3 sm:h-10 sm:px-4 sm:text-xs"
+            >
+              <CalendarPlus aria-hidden="true" className="size-4" />
+              List an event
+            </Link>
+          )}
         </div>
       </header>
 
@@ -180,17 +219,48 @@ function OrganizerProfilePage() {
                   @{(result.profile.username || handle).replace(/^@/, "")}
                 </p>
 
-                <div className="mt-5 grid grid-cols-2 overflow-hidden rounded-2xl border border-border/80 bg-background/80">
-                  <div className="flex items-center justify-center gap-2 border-r border-border px-3 py-3">
+                <div className="mt-5 grid grid-cols-4 overflow-hidden rounded-2xl border border-border/80 bg-background/80">
+                  <div className="flex flex-col items-center justify-center gap-1 border-r border-border px-1 py-3 text-center">
+                    <strong className="font-display text-2xl text-foreground">{result.profile.connectionsCount}</strong>
+                    <span className="whitespace-nowrap text-[10px] font-semibold text-muted-foreground sm:text-xs">Connections</span>
+                  </div>
+                  <div className="flex flex-col items-center justify-center gap-1 border-r border-border px-1 py-3 text-center">
+                    <strong className="font-display text-2xl text-foreground">{result.profile.connectedCount}</strong>
+                    <span className="whitespace-nowrap text-[10px] font-semibold text-muted-foreground sm:text-xs">Connected</span>
+                  </div>
+                  <div className="flex flex-col items-center justify-center gap-1 border-r border-border px-1 py-3 text-center">
+                    <strong className="font-display text-2xl text-foreground">{result.profile.connectCount}</strong>
+                    <span className="whitespace-nowrap text-[10px] font-semibold text-muted-foreground sm:text-xs">Connect</span>
+                  </div>
+                  <div className="flex flex-col items-center justify-center gap-1 px-1 py-3 text-center">
                     <strong className="font-display text-2xl text-foreground">{eventCount}</strong>
-                    <span className="text-xs font-semibold text-muted-foreground sm:text-sm">
-                      {eventCount === 1 ? "published event" : "published events"}
-                    </span>
+                    <span className="whitespace-nowrap text-[10px] font-semibold text-muted-foreground sm:text-xs">Posts</span>
                   </div>
-                  <div className="flex items-center justify-center gap-2 px-3 py-3 text-xs font-semibold text-muted-foreground sm:text-sm">
-                    <CalendarDays className="size-4 text-primary" />
-                    Community organizer
-                  </div>
+                </div>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {!isOwner && (auth.account ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleFollowToggle()}
+                      disabled={updatingFollow}
+                      aria-pressed={connected}
+                      aria-busy={updatingFollow}
+                      className={`inline-flex min-h-10 min-w-28 items-center justify-center rounded-xl px-5 text-sm font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-wait disabled:opacity-60 ${
+                        connected ? "bg-muted text-foreground hover:bg-accent" : "bg-primary text-primary-foreground hover:opacity-90"
+                      }`}
+                    >
+                      {updatingFollow ? "Updating…" : connected ? "Connected" : "Connect"}
+                    </button>
+                  ) : (
+                    <Link
+                      to="/login"
+                      onClick={() => localStorage.setItem(AUTH_RETURN_KEY, window.location.pathname)}
+                      className="inline-flex min-h-10 min-w-28 items-center justify-center rounded-xl bg-primary px-5 text-sm font-bold text-primary-foreground transition-colors hover:opacity-90"
+                    >
+                      Connect
+                    </Link>
+                  ))}
+                  {followError && <p role="alert" className="self-center text-xs text-destructive">{followError}</p>}
                 </div>
 
                 <p className="mt-4 whitespace-pre-wrap text-sm leading-6 text-foreground/90 sm:text-[15px]">

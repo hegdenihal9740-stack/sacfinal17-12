@@ -114,18 +114,8 @@ describe("event listing validation", () => {
 });
 
 describe("default community usernames", () => {
-  it("derives distinct valid handles for different users without colliding on 'member'", () => {
-    const a = deriveDefaultUsername(
-      "alice+test@example.com",
-      "11111111-2222-3333-4444-555555555555",
-    );
-    const b = deriveDefaultUsername(
-      "alice+test@example.com",
-      "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
-    );
-    expect(a).toMatch(/^[a-z0-9._-]{1,40}$/);
-    expect(b).toMatch(/^[a-z0-9._-]{1,40}$/);
-    expect(a).not.toBe(b);
-    expect(a).not.toBe("member");
+  it("prefers the email name without an ID suffix", () => {
+    expect(deriveDefaultUsername("nihalhegde1@gmail.com")).toBe("nihalhegde1");
+    expect(deriveDefaultUsername("!!!@example.com")).toBe("member");
   });
 });

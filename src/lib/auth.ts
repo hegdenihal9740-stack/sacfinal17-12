@@ -9,6 +9,12 @@ export type SacAccount = {
   roles: string[];
 };
 
+export type AccountType = "personal" | "business";
+
+export function isBusinessAccount(account: SacAccount | null): boolean {
+  return account?.roles.some((role) => role === "organizer" || role === "verified_organizer") ?? false;
+}
+
 type AuthState = { account: SacAccount | null; ready: boolean };
 export const AUTH_RETURN_KEY = "sac-auth-return-to";
 
@@ -96,23 +102,25 @@ export async function checkAccountUsernameAvailability(username: string): Promis
   return result.available;
 }
 
-/** Creates an account and signs it in immediately. */
+/** Creates a Personal or Business account. */
 export async function registerAccount(account: {
   name: string;
   email: string;
   username: string;
   password: string;
-}): Promise<boolean> {
+  accountType: AccountType;
+}): Promise<void> {
   if (account.password.length < 10)
     throw new Error("Password must be at least 10 characters long.");
-  const result = await apiRequest<{ token: string; user: SacAccount }>("/auth/register", {
+  const result = await apiRequest<{ token?: string; user?: SacAccount }>("/auth/register", {
     method: "POST",
     body: account,
   });
-  window.localStorage.setItem(PHP_AUTH_TOKEN_KEY, result.token);
-  setAccount(result.user);
+  if (!result.token || !result.user) throw new Error("The registration response was incomplete.");
+  const { token, user } = result;
+  window.localStorage.setItem(PHP_AUTH_TOKEN_KEY, token);
+  setAccount(user);
   await refreshSession(true);
-  return true;
 }
 
 export function decodeGoogleRegistrationPrefill(
@@ -138,6 +146,7 @@ export async function registerGoogleAccount(account: {
   registrationToken: string;
   username: string;
   password: string;
+  accountType: AccountType;
 }): Promise<void> {
   if (account.password.length < 10)
     throw new Error("Password must be at least 10 characters long.");

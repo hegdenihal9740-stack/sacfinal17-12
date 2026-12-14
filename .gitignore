@@ -8,6 +8,7 @@ pnpm-debug.log*
 lerna-debug.log*
 
 node_modules
+php/vendor/
 dist
 dist-admin
 dist-ssr

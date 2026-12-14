@@ -5,14 +5,13 @@ import { openAccountInformation } from "./AccountInformation";
 import { cn } from "@/lib/utils";
 import { MyAvatar } from "./MyAvatar";
 import { useHasCommunityProfile } from "@/lib/community-profile";
-import { logoutAccount, useSacAccount } from "@/lib/auth";
+import { isBusinessAccount, logoutAccount, useSacAccount } from "@/lib/auth";
 
 export type Row = { label: string; to?: string; tab?: string; community?: boolean; accountInfo?: boolean };
 const myEventRows: Row[] = [
   { label: "Organizer Dashboard", to: "/organizer-dashboard" },
   { label: "Tickets & bookings", to: "/account/tickets", tab: "All" },
   { label: "Saved Events", to: "/account/tickets", tab: "Saved Events" },
-  { label: "Event Activity" },
 ];
 
 export const sections: { title: string; rows: Row[] }[] = [
@@ -23,7 +22,7 @@ export const sections: { title: string; rows: Row[] }[] = [
     rows: [
       { label: "Account Information", accountInfo: true },
       { label: "Notifications" },
-      { label: "Settings & Preferences" },
+      { label: "Settings & Preferences", to: "/settings" },
     ],
   },
 ];
@@ -76,7 +75,7 @@ export function MySacMenu({ open, onClose, top }: { open: boolean; onClose: () =
         {sections.map((s) => (
           <div key={s.title} className="border-b border-ink-border py-2">
             <div className="px-4 pb-1 pt-1 text-[10px] font-bold uppercase tracking-[0.16em] text-primary">{s.title}</div>
-            {s.rows.map((r) => (
+            {s.rows.filter((row) => row.label !== "Organizer Dashboard" || isBusinessAccount(account)).map((r) => (
               r.community ? (
                 <Link key={r.label} to="/community-profile" onClick={onClose} className={rowCls}>
                   {hasCommunity ? "Manage Community Profile" : "Create Community Profile"}

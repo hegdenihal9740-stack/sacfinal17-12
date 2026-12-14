@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import type { Category, SacEvent } from "@/lib/data";
 import { canonicalAudienceSelection } from "@/lib/event-filters";
 import { apiRequest } from "@/lib/api";
-import { useSacAccount } from "@/lib/auth";
+import { isBusinessAccount, useSacAccount } from "@/lib/auth";
 
 export type EventListingValues = Record<string, string | string[]> & {
   eventName?: string;
@@ -555,6 +555,11 @@ export type PublicOrganizerProfile = {
   bio: string;
   location: string;
   photo: string | null;
+  connectionsCount: number;
+  connectedCount: number;
+  connectCount: number;
+  followersCount: number;
+  followingCount: number;
   verifiedOrganizer: boolean;
 };
 
@@ -574,12 +579,17 @@ export async function loadPublicOrganizerProfile(userId: string): Promise<{
 export function useEventListingDrafts(): EventListingDraft[] {
   const account = useSacAccount();
   const accountId = account?.id;
+  const accountCanListEvents = isBusinessAccount(account);
   const [loadedForUser, setLoadedForUser] = useState<string | null>(null);
   useEffect(() => {
     let active = true;
     if (!accountId) {
       replaceDrafts([]);
       setLoadedForUser(null);
+      return () => { active = false; };
+    }
+    if (!accountCanListEvents) {
+      setLoadedForUser(accountId);
       return () => { active = false; };
     }
     setLoadedForUser(null);
@@ -591,7 +601,7 @@ export function useEventListingDrafts(): EventListingDraft[] {
         if (active) setLoadedForUser(accountId);
       });
     return () => { active = false; };
-  }, [accountId]);
+  }, [accountId, accountCanListEvents]);
   const raw = useSyncExternalStore(
     (callback) => {
       window.addEventListener(CHANGE_EVENT, callback);
@@ -604,7 +614,7 @@ export function useEventListingDrafts(): EventListingDraft[] {
     () => localStorage.getItem(DRAFTS_KEY),
     () => null,
   );
-  if (!account || loadedForUser !== account.id) return [];
+  if (!account || !accountCanListEvents || loadedForUser !== account.id) return [];
   if (!raw) return [];
   return parseDrafts(raw);
 }

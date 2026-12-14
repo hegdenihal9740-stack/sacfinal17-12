@@ -3,7 +3,7 @@ import { PasswordInput } from "@/components/site/PasswordInput";
 import { ResponsiveOverlay } from "@/components/explore/shared";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/lib/explore-service";
-import { changeAccountPassword, logoutAccount, useSacAccount } from "@/lib/auth";
+import { changeAccountPassword, isBusinessAccount, logoutAccount, useSacAccount } from "@/lib/auth";
 
 /**
  * Global account settings panel, separate from profile editing.
@@ -142,7 +142,7 @@ export function AccountInformation() {
           <Row label="Two-factor authentication" value="Not available" />
         </Section>
         <Section title="Account status">
-          <Row label="Account type" value="SAC member" />
+          <Row label="Account type" value={isBusinessAccount(account) ? "Business" : "Personal"} />
           <Row label="Verification" value="Not verified" />
         </Section>
         <Section title="Privacy & visibility">

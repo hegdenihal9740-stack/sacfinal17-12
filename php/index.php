@@ -30,6 +30,8 @@ set_exception_handler(static function (Throwable $error): void {
 });
 
 require_once __DIR__ . '/config.php';
+$mailAutoload = __DIR__ . '/vendor/autoload.php';
+if (is_file($mailAutoload)) require_once $mailAutoload;
 
 if ($origin !== '' && $origin === APP_URL && !in_array($origin, $allowedOrigins, true)) {
     header('Access-Control-Allow-Origin: ' . $origin);
@@ -123,10 +125,22 @@ function currentUser(PDO $pdo): ?array {
     $statement->execute([hash('sha256', $token)]);
     $user = $statement->fetch();
     if (!$user) return null;
-    $roles = $pdo->prepare('SELECT role FROM user_roles WHERE user_id = ?');
-    $roles->execute([$user['id']]);
-    $user['roles'] = array_column($roles->fetchAll(), 'role');
+    $user['roles'] = userRolesForAccount($pdo, $user['id']);
     return $user;
+}
+
+function userRolesForAccount(PDO $pdo, string $userId): array {
+    $eventOwner = $pdo->prepare(
+        'SELECT EXISTS(SELECT 1 FROM event_listings WHERE owner_user_id = ?)
+         OR EXISTS(SELECT 1 FROM sac_events WHERE owner_user_id = ?)'
+    );
+    $eventOwner->execute([$userId, $userId]);
+    if ($eventOwner->fetchColumn()) {
+        $pdo->prepare("INSERT IGNORE INTO user_roles (user_id, role) VALUES (?, 'organizer')")->execute([$userId]);
+    }
+    $roles = $pdo->prepare('SELECT role FROM user_roles WHERE user_id = ?');
+    $roles->execute([$userId]);
+    return array_column($roles->fetchAll(), 'role');
 }
 
 function requireUser(PDO $pdo): array {
@@ -139,6 +153,117 @@ function requireRole(PDO $pdo, string $role): array {
     $user = requireUser($pdo);
     if (!in_array($role, $user['roles'], true)) fail(403, 'You do not have permission to do that.');
     return $user;
+}
+
+function profileFollowCounts(PDO $pdo, string $userId, array $handles = []): array {
+    $aliases = $pdo->prepare(
+        'SELECT username FROM account_profiles WHERE user_id = ?
+         UNION SELECT username FROM profiles WHERE user_id = ?
+         UNION SELECT username FROM community_profiles WHERE user_id = ?'
+    );
+    $aliases->execute([$userId, $userId, $userId]);
+    $targets = array_values(array_unique(array_filter(
+        array_map(
+            static fn($handle): string => strtolower((string) $handle),
+            array_merge([$userId], array_column($aliases->fetchAll(), 'username'), $handles),
+        ),
+        static fn(string $handle): bool => $handle !== '',
+    )));
+    $placeholders = implode(', ', array_fill(0, count($targets), '?'));
+    $followers = $pdo->prepare(
+        "SELECT COUNT(DISTINCT user_id) FROM sac_follows WHERE LOWER(target_handle) IN ($placeholders)"
+    );
+    $followers->execute($targets);
+    $following = $pdo->prepare(
+        "SELECT COUNT(DISTINCT COALESCE(ap.user_id, p.user_id, cp.user_id, u.id, CONCAT('handle:', LOWER(f.target_handle))))
+         FROM sac_follows f
+         LEFT JOIN users u ON LOWER(f.target_handle) = LOWER(u.id)
+         LEFT JOIN account_profiles ap ON LOWER(f.target_handle) = LOWER(ap.username)
+         LEFT JOIN profiles p ON LOWER(f.target_handle) = LOWER(p.username)
+         LEFT JOIN community_profiles cp ON LOWER(f.target_handle) = LOWER(cp.username)
+         WHERE f.user_id = ?"
+    );
+    $following->execute([$userId]);
+
+    $connections = $pdo->prepare(
+        "SELECT COUNT(DISTINCT target.id)
+         FROM sac_follows outgoing
+         JOIN users target ON (
+             LOWER(outgoing.target_handle) = LOWER(target.id)
+             OR EXISTS (
+                 SELECT 1 FROM account_profiles ap
+                 WHERE ap.user_id = target.id AND LOWER(ap.username) = LOWER(outgoing.target_handle)
+             )
+             OR EXISTS (
+                 SELECT 1 FROM profiles p
+                 WHERE p.user_id = target.id AND LOWER(p.username) = LOWER(outgoing.target_handle)
+             )
+             OR EXISTS (
+                 SELECT 1 FROM community_profiles cp
+                 WHERE cp.user_id = target.id AND LOWER(cp.username) = LOWER(outgoing.target_handle)
+             )
+         )
+         WHERE outgoing.user_id = ?
+           AND target.id <> ?
+           AND EXISTS (
+               SELECT 1 FROM sac_follows reciprocal
+               WHERE reciprocal.user_id = target.id
+                 AND LOWER(reciprocal.target_handle) IN ($placeholders)
+           )"
+    );
+    $connections->execute(array_merge([$userId, $userId], $targets));
+
+    $followersCount = (int) $followers->fetchColumn();
+    $followingCount = (int) $following->fetchColumn();
+    $connectionsCount = (int) $connections->fetchColumn();
+
+    return [
+        'followersCount' => $followersCount,
+        'followingCount' => $followingCount,
+        'connectionsCount' => $connectionsCount,
+        'connectedCount' => $followersCount,
+        'connectCount' => $followingCount,
+    ];
+}
+
+function followTargetUserId(PDO $pdo, string $handle): ?string {
+    $target = $pdo->prepare(
+        'SELECT user_id FROM account_profiles WHERE LOWER(username) = ?
+         UNION SELECT user_id FROM profiles WHERE LOWER(username) = ?
+         UNION SELECT user_id FROM community_profiles WHERE LOWER(username) = ?
+         UNION SELECT id AS user_id FROM users WHERE LOWER(id) = ?
+         LIMIT 1'
+    );
+    $normalized = strtolower($handle);
+    $target->execute([$normalized, $normalized, $normalized, $normalized]);
+    $userId = $target->fetchColumn();
+    return $userId ? (string) $userId : null;
+}
+
+function userIsBusinessAccount(array $roles): bool {
+    return in_array('organizer', $roles, true) || in_array('verified_organizer', $roles, true);
+}
+
+function requireBusinessAccount(PDO $pdo): array {
+    $user = requireUser($pdo);
+    if (!userIsBusinessAccount($user['roles'])) fail(403, 'Event listing is available to business accounts only.');
+    return $user;
+}
+
+function notificationsTableExists(PDO $pdo): bool {
+    $table = $pdo->query(
+        "SELECT EXISTS(
+            SELECT 1 FROM information_schema.tables
+            WHERE table_schema = DATABASE() AND table_name = 'sac_notifications'
+        )"
+    );
+    return (bool) $table->fetchColumn();
+}
+
+function requireNotificationsTable(PDO $pdo): void {
+    if (!notificationsTableExists($pdo)) {
+        fail(503, 'Notifications are not set up yet. Add the sac_notifications table to the PHP database.');
+    }
 }
 
 function mediaUrl(string $id): string {
@@ -368,13 +493,30 @@ function registerEventReference(PDO $pdo, string $slug): void {
     $pdo->prepare('INSERT IGNORE INTO sac_event_references (event_slug) VALUES (?)')->execute([$slug]);
 }
 
-function defaultUsername(string $email, string $id): string {
+function defaultUsername(PDO $pdo, string $email, string $id): string {
     $local = substr(preg_replace('/[^a-z0-9._-]/', '', strtolower(explode('@', $email)[0])) ?? '', 0, 28);
-    $suffix = substr(strtolower(str_replace('-', '', $id)), 0, 6);
-    return ($local !== '' ? $local : 'member') . '-' . $suffix;
+    $base = $local !== '' ? $local : 'member';
+    $lookup = $pdo->prepare(
+        'SELECT user_id FROM profiles WHERE LOWER(username) = ? AND user_id <> ?
+         UNION ALL SELECT user_id FROM account_profiles WHERE LOWER(username) = ? AND user_id <> ?
+         UNION ALL SELECT user_id FROM community_profiles WHERE LOWER(username) = ? AND user_id <> ?
+         LIMIT 1'
+    );
+    $lookup->execute([$base, $id, $base, $id, $base, $id]);
+    $ownerId = $lookup->fetchColumn();
+    if ($ownerId === false) return $base;
+
+    $compactId = strtolower(preg_replace('/[^a-f0-9]/i', '', $id) ?? '');
+    for ($suffixLength = 6; $suffixLength <= strlen($compactId); $suffixLength += 2) {
+        $candidate = substr($base, 0, 39 - $suffixLength) . '-' . substr($compactId, 0, $suffixLength);
+        $lookup->execute([$candidate, $id, $candidate, $id, $candidate, $id]);
+        $ownerId = $lookup->fetchColumn();
+        if ($ownerId === false) return $candidate;
+    }
+    fail(409, 'A unique default username could not be generated. Choose one manually.');
 }
 
-function startOAuthSession(): void {
+function startApplicationSession(): void {
     $secure = isset($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off';
     session_set_cookie_params([
         'lifetime' => 0,
@@ -383,7 +525,48 @@ function startOAuthSession(): void {
         'httponly' => true,
         'samesite' => 'Lax',
     ]);
-    if (!session_start()) fail(500, 'Google sign-in could not be started.');
+    if (!session_start()) fail(500, 'A secure session could not be started.');
+}
+
+function sendAppMail(string $email, string $subject, string $message): bool {
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL)
+        || !filter_var(MAIL_FROM, FILTER_VALIDATE_EMAIL)
+        || MAIL_HOST === ''
+        || MAIL_PORT < 1
+        || MAIL_PORT > 65535
+        || !in_array(MAIL_ENCRYPTION, ['tls', 'ssl', 'none'], true)
+        || (MAIL_USERNAME === '') !== (MAIL_PASSWORD === '')) {
+        error_log('[sac-php-mail] SMTP configuration is incomplete or invalid.');
+        return false;
+    }
+    if (!class_exists(\PHPMailer\PHPMailer\PHPMailer::class)) {
+        error_log('[sac-php-mail] PHPMailer is missing. Run composer install in php/.');
+        return false;
+    }
+    try {
+        $mailer = new \PHPMailer\PHPMailer\PHPMailer(true);
+        $mailer->isSMTP();
+        $mailer->Host = MAIL_HOST;
+        $mailer->Port = MAIL_PORT;
+        $mailer->Timeout = 15;
+        $mailer->SMTPAuth = MAIL_USERNAME !== '';
+        $mailer->Username = MAIL_USERNAME;
+        $mailer->Password = MAIL_PASSWORD;
+        $mailer->SMTPSecure = match (MAIL_ENCRYPTION) {
+            'tls' => \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_STARTTLS,
+            'ssl' => \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_SMTPS,
+            default => '',
+        };
+        $mailer->CharSet = 'UTF-8';
+        $mailer->setFrom(MAIL_FROM, MAIL_FROM_NAME);
+        $mailer->addAddress($email);
+        $mailer->Subject = $subject;
+        $mailer->Body = $message;
+        return $mailer->send();
+    } catch (\PHPMailer\PHPMailer\Exception $error) {
+        error_log('[sac-php-mail] SMTP delivery failed: ' . $error->getMessage());
+        return false;
+    }
 }
 
 function googleJsonRequest(string $url, array $headers = [], ?array $form = null): array {
@@ -501,7 +684,7 @@ $path = preg_replace('#^/(?:php-api|api/v1|php(?:/index\.php)?)(?=/|$)#', '', $r
 $path = '/' . ltrim((string) $path, '/');
 $path = preg_replace('#/+$#', '', $path) ?: '/';
 
-if ($path === '/health' && $method === 'GET') {
+if (($path === '/' || $path === '/health') && $method === 'GET') {
     $requiredTables = [
         'users', 'oauth_identities', 'user_roles', 'auth_tokens', 'password_reset_tokens',
         'profiles', 'account_profiles', 'community_profiles', 'sac_events', 'event_listings',
@@ -559,11 +742,16 @@ if ($path === '/auth/google' && $method === 'GET') {
     if (GOOGLE_OAUTH_CLIENT_ID === '' || GOOGLE_OAUTH_CLIENT_SECRET === '') {
         redirectToLoginWithOAuthError('google_not_configured');
     }
-    startOAuthSession();
+    $accountType = (string) ($_GET['account_type'] ?? 'personal');
+    if (!in_array($accountType, ['personal', 'business'], true)) {
+        redirectToLoginWithOAuthError('google_account_type');
+    }
+    startApplicationSession();
     $state = bin2hex(random_bytes(32));
     $verifier = bin2hex(random_bytes(32));
     $_SESSION['google_oauth_state'] = $state;
     $_SESSION['google_oauth_verifier'] = $verifier;
+    $_SESSION['google_oauth_account_type'] = $accountType;
     $challenge = rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '=');
     $query = http_build_query([
         'client_id' => GOOGLE_OAUTH_CLIENT_ID,
@@ -584,10 +772,11 @@ if ($path === '/auth/google/callback' && $method === 'GET') {
     if (GOOGLE_OAUTH_CLIENT_ID === '' || GOOGLE_OAUTH_CLIENT_SECRET === '') {
         redirectToLoginWithOAuthError('google_not_configured');
     }
-    startOAuthSession();
+    startApplicationSession();
     $expectedState = $_SESSION['google_oauth_state'] ?? '';
     $verifier = $_SESSION['google_oauth_verifier'] ?? '';
-    unset($_SESSION['google_oauth_state'], $_SESSION['google_oauth_verifier']);
+    $requestedAccountType = $_SESSION['google_oauth_account_type'] ?? 'personal';
+    unset($_SESSION['google_oauth_state'], $_SESSION['google_oauth_verifier'], $_SESSION['google_oauth_account_type']);
     session_write_close();
     $receivedState = (string) ($_GET['state'] ?? '');
     $code = (string) ($_GET['code'] ?? '');
@@ -636,12 +825,20 @@ if ($path === '/auth/google/callback' && $method === 'GET') {
         } else {
             $pdo->rollBack();
             $registrationToken = googleRegistrationTicket($subject, $email, $name);
-            $fragment = http_build_query(['google_register' => $registrationToken], '', '&', PHP_QUERY_RFC3986);
+            $fragment = http_build_query([
+                'google_register' => $registrationToken,
+                'account_type' => $requestedAccountType,
+            ], '', '&', PHP_QUERY_RFC3986);
             header('Location: ' . APP_URL . '/login#' . $fragment, true, 302);
             exit;
         }
         $pdo->prepare('INSERT INTO oauth_identities (provider, provider_subject, user_id) VALUES (?, ?, ?)')
             ->execute(['google', $subject, $userId]);
+    }
+    $userRoles = userRolesForAccount($pdo, (string) $userId);
+    if (!in_array($requestedAccountType, ['personal', 'business'], true)) {
+        $pdo->rollBack();
+        redirectToLoginWithOAuthError('google_account_type');
     }
     $pdo->commit();
     $token = bin2hex(random_bytes(32));
@@ -711,9 +908,11 @@ if ($path === '/auth/register' && $method === 'POST') {
     $email = strtolower(trim((string) ($body['email'] ?? '')));
     $username = strtolower(trim((string) ($body['username'] ?? '')));
     $password = (string) ($body['password'] ?? '');
+    $accountType = (string) ($body['accountType'] ?? 'personal');
     if ($name === '' || $email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) fail(422, 'Enter a valid name and email.');
     if (!preg_match('/^[a-z0-9._-]{3,30}$/', $username)) fail(422, 'Choose a username with 3-30 letters, numbers, dots, underscores or hyphens.');
     if (strlen($password) < 10) fail(422, 'Password must be at least 10 characters long.');
+    if (!in_array($accountType, ['personal', 'business'], true)) fail(422, 'Choose a valid account type.');
     $existing = $pdo->prepare('SELECT id FROM users WHERE email = ?');
     $existing->execute([$email]);
     if ($existing->fetch()) fail(409, 'An account with this email already exists.');
@@ -726,12 +925,12 @@ if ($path === '/auth/register' && $method === 'POST') {
     $existingUsername->execute([$username, $username, $username]);
     if ($existingUsername->fetchColumn()) fail(409, 'That username is already taken.');
     $id = uuid();
+    $role = $accountType === 'business' ? 'organizer' : 'member';
     try {
         $pdo->beginTransaction();
         $insert = $pdo->prepare('INSERT INTO users (id, name, email, password_hash) VALUES (?, ?, ?, ?)');
         $insert->execute([$id, $name, $email, password_hash($password, PASSWORD_DEFAULT)]);
-        $role = $pdo->prepare('INSERT INTO user_roles (user_id, role) VALUES (?, \'member\')');
-        $role->execute([$id]);
+        $pdo->prepare('INSERT INTO user_roles (user_id, role) VALUES (?, ?)')->execute([$id, $role]);
         $profile = $pdo->prepare('INSERT INTO profiles (user_id, username, name, email, bio) VALUES (?, ?, ?, ?, \'\')');
         $profile->execute([$id, $username, $name, $email]);
         $pdo->commit();
@@ -743,7 +942,9 @@ if ($path === '/auth/register' && $method === 'POST') {
     $token = bin2hex(random_bytes(32));
     $pdo->prepare('INSERT INTO auth_tokens (token_hash, user_id, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 30 DAY))')
         ->execute([hash('sha256', $token), $id]);
-    respond(['token' => $token, 'user' => ['id' => $id, 'name' => $name, 'email' => $email, 'username' => $username, 'roles' => ['member']]]);
+    respond(['token' => $token, 'user' => [
+        'id' => $id, 'name' => $name, 'email' => $email, 'username' => $username, 'roles' => [$role],
+    ]]);
 }
 
 if ($path === '/auth/google/register' && $method === 'POST') {
@@ -752,10 +953,12 @@ if ($path === '/auth/google/register' && $method === 'POST') {
     if (!$registration) fail(401, 'Google registration expired. Please continue with Google again.');
     $username = strtolower(trim((string) ($body['username'] ?? '')));
     $password = (string) ($body['password'] ?? '');
+    $accountType = (string) ($body['accountType'] ?? 'personal');
     if (!preg_match('/^[a-z0-9._-]{3,30}$/', $username)) {
         fail(422, 'Choose a username with 3-30 letters, numbers, dots, underscores or hyphens.');
     }
     if (strlen($password) < 10) fail(422, 'Password must be at least 10 characters long.');
+    if (!in_array($accountType, ['personal', 'business'], true)) fail(422, 'Choose a valid account type.');
 
     $email = strtolower($registration['email']);
     $name = $registration['name'];
@@ -776,7 +979,8 @@ if ($path === '/auth/google/register' && $method === 'POST') {
         $pdo->beginTransaction();
         $pdo->prepare('INSERT INTO users (id, name, email, password_hash, email_verified) VALUES (?, ?, ?, ?, TRUE)')
             ->execute([$id, $name, $email, password_hash($password, PASSWORD_DEFAULT)]);
-        $pdo->prepare('INSERT INTO user_roles (user_id, role) VALUES (?, \'member\')')->execute([$id]);
+        $role = $accountType === 'business' ? 'organizer' : 'member';
+        $pdo->prepare('INSERT INTO user_roles (user_id, role) VALUES (?, ?)')->execute([$id, $role]);
         $pdo->prepare('INSERT INTO profiles (user_id, username, name, email, bio) VALUES (?, ?, ?, ?, \'\')')
             ->execute([$id, $username, $name, $email]);
         $pdo->prepare('INSERT INTO oauth_identities (provider, provider_subject, user_id) VALUES (?, ?, ?)')
@@ -792,7 +996,7 @@ if ($path === '/auth/google/register' && $method === 'POST') {
     $pdo->prepare('INSERT INTO auth_tokens (token_hash, user_id, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 30 DAY))')
         ->execute([hash('sha256', $token), $id]);
     respond(['token' => $token, 'user' => [
-        'id' => $id, 'name' => $name, 'email' => $email, 'username' => $username, 'roles' => ['member'],
+        'id' => $id, 'name' => $name, 'email' => $email, 'username' => $username, 'roles' => [$role],
     ]]);
 }
 
@@ -808,13 +1012,12 @@ if ($path === '/auth/login' && $method === 'POST') {
     $statement->execute([$identifier, $identifier]);
     $user = $statement->fetch();
     if (!$user || !password_verify($password, $user['password_hash'])) fail(401, 'That email and password did not match an account.');
-    $roles = $pdo->prepare('SELECT role FROM user_roles WHERE user_id = ?');
-    $roles->execute([$user['id']]);
+    $userRoles = userRolesForAccount($pdo, $user['id']);
     $token = bin2hex(random_bytes(32));
     $pdo->prepare('INSERT INTO auth_tokens (token_hash, user_id, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 30 DAY))')
         ->execute([hash('sha256', $token), $user['id']]);
     respond(['token' => $token, 'user' => [
-        'id' => $user['id'], 'name' => $user['name'], 'email' => $user['email'], 'username' => $user['username'], 'roles' => array_column($roles->fetchAll(), 'role'),
+        'id' => $user['id'], 'name' => $user['name'], 'email' => $user['email'], 'username' => $user['username'], 'roles' => $userRoles,
     ]]);
 }
 
@@ -834,13 +1037,12 @@ if ($path === '/auth/admin-key' && $method === 'POST') {
         fail(503, 'Admin key sign-in requires exactly one account with the admin role.');
     }
     $user = $admins[0];
-    $roles = $pdo->prepare('SELECT role FROM user_roles WHERE user_id = ?');
-    $roles->execute([$user['id']]);
+    $userRoles = userRolesForAccount($pdo, $user['id']);
     $token = bin2hex(random_bytes(32));
     $pdo->prepare('INSERT INTO auth_tokens (token_hash, user_id, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 30 DAY))')
         ->execute([hash('sha256', $token), $user['id']]);
     respond(['token' => $token, 'user' => [
-        'id' => $user['id'], 'name' => $user['name'], 'email' => $user['email'], 'roles' => array_column($roles->fetchAll(), 'role'),
+        'id' => $user['id'], 'name' => $user['name'], 'email' => $user['email'], 'roles' => $userRoles,
     ]]);
 }
 
@@ -862,9 +1064,8 @@ if ($path === '/auth/password-reset/request' && $method === 'POST') {
         $pdo->prepare('INSERT INTO password_reset_tokens (token_hash, user_id, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 1 HOUR))')
             ->execute([hash('sha256', $token), $user['id']]);
         $link = APP_URL . '/reset-password?token=' . rawurlencode($token);
-        $headers = "From: " . MAIL_FROM . "\r\nContent-Type: text/plain; charset=UTF-8";
-        if (!mail($email, 'Reset your SAC Community password', "Choose a new password using this link:\n\n" . $link, $headers)) {
-            fail(503, 'Password reset email could not be sent. Configure PHP mail in XAMPP first.');
+        if (!sendAppMail($email, 'Reset your SAC Community password', "Choose a new password using this link:\n\n" . $link)) {
+            fail(503, 'Password reset email could not be sent. Check the SMTP configuration on the PHP server.');
         }
     }
     respond(['ok' => true, 'message' => 'If that email is registered, a password reset link has been sent.']);
@@ -1020,14 +1221,14 @@ if (preg_match('#^/sac/admin/events/([a-f0-9-]{36})/status$#i', $path, $adminMat
 }
 
 if ($path === '/sac/events/mine' && $method === 'GET') {
-    $user = requireUser($pdo);
+    $user = requireBusinessAccount($pdo);
     $stmt = $pdo->prepare('SELECT * FROM event_listings WHERE owner_user_id = ? ORDER BY updated_at DESC LIMIT 200');
     $stmt->execute([$user['id']]);
     respond(['items' => array_map(fn(array $row): array => listingRow($pdo, $row), $stmt->fetchAll())]);
 }
 
 if ($path === '/sac/events/analytics' && $method === 'GET') {
-    $user = requireUser($pdo);
+    $user = requireBusinessAccount($pdo);
     $stmt = $pdo->prepare('SELECT id, status, values_json FROM event_listings WHERE owner_user_id = ? ORDER BY updated_at DESC LIMIT 200');
     $stmt->execute([$user['id']]);
     $items = [];
@@ -1051,7 +1252,7 @@ if ($path === '/sac/events/analytics' && $method === 'GET') {
 }
 
 if ($path === '/sac/events' && $method === 'POST') {
-    $user = requireUser($pdo);
+    $user = requireBusinessAccount($pdo);
     $input = body();
     $id = isset($input['id']) && preg_match('/^[a-f0-9-]{36}$/i', (string) $input['id']) ? strtolower($input['id']) : uuid();
     $paid = ($input['paid'] ?? false) === true || ($input['paid'] ?? '') === 'paid';
@@ -1103,7 +1304,7 @@ if ($path === '/sac/events' && $method === 'POST') {
 }
 
 if (preg_match('#^/sac/events/([a-f0-9-]{36})$#i', $path, $listingMatch) && $method === 'DELETE') {
-    $user = requireUser($pdo);
+    $user = requireBusinessAccount($pdo);
     $id = strtolower($listingMatch[1]);
     $stmt = $pdo->prepare('SELECT id FROM event_listings WHERE id = ? AND owner_user_id = ?');
     $stmt->execute([$id, $user['id']]);
@@ -1122,7 +1323,7 @@ if (preg_match('#^/sac/events/([a-f0-9-]{36})$#i', $path, $listingMatch) && $met
 }
 
 if (preg_match('#^/sac/events/([a-f0-9-]{36})/status$#i', $path, $listingMatch) && $method === 'POST') {
-    $user = requireUser($pdo);
+    $user = requireBusinessAccount($pdo);
     if ((body()['status'] ?? '') !== 'cancelled') fail(422, 'This status change is not allowed.');
     $stmt = $pdo->prepare("UPDATE event_listings SET status = 'cancelled', published_snapshot_json = NULL WHERE id = ? AND owner_user_id = ?");
     $stmt->execute([strtolower($listingMatch[1]), $user['id']]);
@@ -1131,7 +1332,7 @@ if (preg_match('#^/sac/events/([a-f0-9-]{36})/status$#i', $path, $listingMatch) 
 }
 
 if ($path === '/sac/events/duplicate' && $method === 'POST') {
-    $user = requireUser($pdo);
+    $user = requireBusinessAccount($pdo);
     $sourceId = (string) (body()['id'] ?? '');
     $stmt = $pdo->prepare('SELECT * FROM event_listings WHERE id = ? AND owner_user_id = ?');
     $stmt->execute([$sourceId, $user['id']]);
@@ -1175,6 +1376,89 @@ if ($path === '/sac/events' && $method === 'GET') {
     respond(['items' => $items]);
 }
 
+if ($path === '/sac/search' && $method === 'GET') {
+    $rawQuery = $_GET['q'] ?? '';
+    if (!is_string($rawQuery)) fail(422, 'Enter a valid search query.');
+    $query = trim($rawQuery);
+    if (strlen($query) > 120) fail(422, 'Search queries must be 120 characters or fewer.');
+    if (strlen($query) < 2) respond(['users' => [], 'events' => []]);
+
+    $usersStatement = $pdo->prepare(
+        "SELECT u.id, u.name, COALESCE(ap.username, p.username) AS username
+         FROM users u
+         LEFT JOIN account_profiles ap ON ap.user_id = u.id
+         LEFT JOIN profiles p ON p.user_id = u.id
+         WHERE (
+             LOCATE(LOWER(?), LOWER(u.id)) > 0
+             OR LOCATE(LOWER(?), LOWER(u.name)) > 0
+             OR LOCATE(LOWER(?), LOWER(COALESCE(ap.username, p.username, ''))) > 0
+         )
+         AND (
+             LOWER(u.id) = LOWER(?)
+             OR EXISTS (
+                 SELECT 1 FROM user_roles r
+                 WHERE r.user_id = u.id AND r.role IN ('organizer', 'verified_organizer')
+             )
+             OR EXISTS (
+                 SELECT 1 FROM event_listings el
+                 WHERE el.owner_user_id = u.id AND el.status = 'published'
+             )
+             OR EXISTS (
+                 SELECT 1 FROM sac_events se
+                 WHERE se.owner_user_id = u.id AND se.status = 'published'
+             )
+         )
+         ORDER BY CASE
+             WHEN LOWER(u.id) = LOWER(?) THEN 0
+             WHEN LOWER(COALESCE(ap.username, p.username, '')) = LOWER(?) THEN 1
+             ELSE 2
+         END, u.name
+         LIMIT 6"
+    );
+    $usersStatement->execute([$query, $query, $query, $query, $query, $query]);
+    $users = array_map(
+        fn(array $row): array => [
+            'id' => $row['id'],
+            'name' => $row['name'],
+            'username' => $row['username'],
+        ],
+        $usersStatement->fetchAll()
+    );
+
+    $listingStatement = $pdo->prepare(
+        "SELECT CONCAT('submitted-', id) AS slug,
+                JSON_UNQUOTE(JSON_EXTRACT(values_json, '$.eventName')) AS name,
+                JSON_UNQUOTE(JSON_EXTRACT(values_json, '$.city')) AS city
+         FROM event_listings
+         WHERE status = 'published'
+           AND LOCATE(LOWER(?), LOWER(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(values_json, '$.eventName')), ''))) > 0
+         ORDER BY updated_at DESC
+         LIMIT 6"
+    );
+    $listingStatement->execute([$query]);
+    $listingEvents = $listingStatement->fetchAll();
+
+    $seedStatement = $pdo->prepare(
+        "SELECT slug, name, city
+         FROM sac_events
+         WHERE status = 'published' AND LOCATE(LOWER(?), LOWER(name)) > 0
+         ORDER BY created_at DESC
+         LIMIT 6"
+    );
+    $seedStatement->execute([$query]);
+    $seedEvents = $seedStatement->fetchAll();
+    $events = array_map(
+        fn(array $row): array => [
+            'slug' => $row['slug'],
+            'name' => $row['name'],
+            'city' => $row['city'] ?? '',
+        ],
+        array_merge($listingEvents, $seedEvents)
+    );
+
+    respond(['users' => $users, 'events' => $events]);
+}
+
 if (preg_match('#^/sac/users/([a-f0-9-]{36})/profile$#i', $path, $profileMatch) && $method === 'GET') {
     $userId = strtolower($profileMatch[1]);
     $statement = $pdo->prepare(
@@ -1189,6 +1473,7 @@ if (preg_match('#^/sac/users/([a-f0-9-]{36})/profile$#i', $path, $profileMatch) 
     $statement->execute([$userId]);
     $profile = $statement->fetch();
     if (!$profile) fail(404, 'Organizer profile not found.');
+    $followCounts = profileFollowCounts($pdo, $userId, [$profile['username']]);
 
     $eventsQuery = $pdo->prepare(
         "SELECT * FROM event_listings
@@ -1199,7 +1484,7 @@ if (preg_match('#^/sac/users/([a-f0-9-]{36})/profile$#i', $path, $profileMatch) 
     $eventsQuery->execute([$userId]);
     $items = array_map(fn(array $row): array => listingRow($pdo, $row, true), $eventsQuery->fetchAll());
     respond([
-        'profile' => [
+        'profile' => array_merge([
             'id' => $profile['id'],
             'name' => $profile['name'],
             'username' => $profile['username'],
@@ -1207,7 +1492,7 @@ if (preg_match('#^/sac/users/([a-f0-9-]{36})/profile$#i', $path, $profileMatch) 
             'location' => $profile['location'],
             'photo' => $profile['photo_media_id'] ? signedMediaUrl($profile['photo_media_id']) : null,
             'verifiedOrganizer' => (bool) $profile['verified_organizer'],
-        ],
+        ], $followCounts),
         'items' => $items,
     ]);
 }
@@ -1261,19 +1546,158 @@ if ($path === '/sac/follows' && $method === 'GET') {
     $user = requireUser($pdo);
     $stmt = $pdo->prepare('SELECT target_handle FROM sac_follows WHERE user_id = ? ORDER BY created_at DESC LIMIT 500');
     $stmt->execute([$user['id']]);
-    respond(['items' => array_column($stmt->fetchAll(), 'target_handle')]);
+    $followCounts = profileFollowCounts($pdo, $user['id'], [$user['username'] ?? null]);
+    respond(array_merge(['items' => array_column($stmt->fetchAll(), 'target_handle')], $followCounts));
+}
+
+if ($path === '/sac/follows/people' && $method === 'GET') {
+    $user = requireUser($pdo);
+    $aliases = $pdo->prepare(
+        'SELECT username FROM account_profiles WHERE user_id = ?
+         UNION SELECT username FROM profiles WHERE user_id = ?
+         UNION SELECT username FROM community_profiles WHERE user_id = ?'
+    );
+    $aliases->execute([$user['id'], $user['id'], $user['id']]);
+    $handles = array_values(array_unique(array_filter(array_map(
+        static fn($handle): string => strtolower((string) $handle),
+        array_merge([$user['id']], array_column($aliases->fetchAll(), 'username')),
+    ), static fn(string $handle): bool => $handle !== '')));
+    $placeholders = implode(', ', array_fill(0, count($handles), '?'));
+
+    $connected = $pdo->prepare(
+        "SELECT follower.id, follower.name,
+                COALESCE(ap.username, p.username, cp.username, SUBSTRING_INDEX(follower.email, CHAR(64), 1)) AS username,
+                COALESCE(ap.photo_media_id, p.photo_media_id, cp.photo_media_id) AS photoMediaId,
+                MAX(f.created_at) AS followedAt
+         FROM sac_follows f
+         JOIN users follower ON follower.id = f.user_id
+         LEFT JOIN account_profiles ap ON ap.user_id = follower.id
+         LEFT JOIN profiles p ON p.user_id = follower.id
+         LEFT JOIN community_profiles cp ON cp.user_id = follower.id
+         WHERE LOWER(f.target_handle) IN ($placeholders) AND follower.id <> ?
+         GROUP BY follower.id, follower.name, follower.email, ap.username, p.username, cp.username,
+                  ap.photo_media_id, p.photo_media_id, cp.photo_media_id
+         ORDER BY followedAt DESC
+         LIMIT 500"
+    );
+    $connected->execute(array_merge($handles, [$user['id']]));
+
+    $connect = $pdo->prepare(
+        "SELECT target.id, target.name,
+                COALESCE(ap.username, p.username, cp.username, SUBSTRING_INDEX(target.email, CHAR(64), 1)) AS username,
+                COALESCE(ap.photo_media_id, p.photo_media_id, cp.photo_media_id) AS photoMediaId,
+                MAX(f.created_at) AS followedAt
+         FROM sac_follows f
+         JOIN users target ON (
+             LOWER(f.target_handle) = LOWER(target.id)
+             OR EXISTS (SELECT 1 FROM account_profiles ap2 WHERE ap2.user_id = target.id AND LOWER(ap2.username) = LOWER(f.target_handle))
+             OR EXISTS (SELECT 1 FROM profiles p2 WHERE p2.user_id = target.id AND LOWER(p2.username) = LOWER(f.target_handle))
+             OR EXISTS (SELECT 1 FROM community_profiles cp2 WHERE cp2.user_id = target.id AND LOWER(cp2.username) = LOWER(f.target_handle))
+         )
+         LEFT JOIN account_profiles ap ON ap.user_id = target.id
+         LEFT JOIN profiles p ON p.user_id = target.id
+         LEFT JOIN community_profiles cp ON cp.user_id = target.id
+         WHERE f.user_id = ? AND target.id <> ?
+         GROUP BY target.id, target.name, target.email, ap.username, p.username, cp.username,
+                  ap.photo_media_id, p.photo_media_id, cp.photo_media_id
+         ORDER BY followedAt DESC
+         LIMIT 500"
+    );
+    $connect->execute([$user['id'], $user['id']]);
+
+    $formatPerson = static fn(array $person): array => [
+        'id' => (string) $person['id'],
+        'name' => (string) $person['name'],
+        'username' => (string) $person['username'],
+        'photo' => $person['photoMediaId'] ? signedMediaUrl((string) $person['photoMediaId']) : null,
+    ];
+    respond([
+        'connected' => array_map($formatPerson, $connected->fetchAll()),
+        'connect' => array_map($formatPerson, $connect->fetchAll()),
+    ]);
+}
+
+if ($path === '/sac/notifications' && $method === 'GET') {
+    $user = requireUser($pdo);
+    requireNotificationsTable($pdo);
+    $statement = $pdo->prepare(
+        'SELECT n.id, n.type, n.created_at AS createdAt, n.read_at AS readAt,
+                actor.id AS actorId,
+                actor.name AS actorName,
+                COALESCE(ap.username, p.username, cp.username, SUBSTRING_INDEX(actor.email, CHAR(64), 1)) AS actorUsername
+         FROM sac_notifications n
+         JOIN users actor ON actor.id = n.actor_user_id
+         LEFT JOIN account_profiles ap ON ap.user_id = actor.id
+         LEFT JOIN profiles p ON p.user_id = actor.id
+         LEFT JOIN community_profiles cp ON cp.user_id = actor.id
+         WHERE n.recipient_user_id = ?
+         ORDER BY n.created_at DESC
+         LIMIT 50'
+    );
+    $statement->execute([$user['id']]);
+    $items = $statement->fetchAll();
+    $unread = $pdo->prepare('SELECT COUNT(*) FROM sac_notifications WHERE recipient_user_id = ? AND read_at IS NULL');
+    $unread->execute([$user['id']]);
+    respond(['items' => $items, 'unreadCount' => (int) $unread->fetchColumn()]);
+}
+
+if ($path === '/sac/notifications/read' && $method === 'PUT') {
+    $user = requireUser($pdo);
+    requireNotificationsTable($pdo);
+    $pdo->prepare(
+        'UPDATE sac_notifications SET read_at = CURRENT_TIMESTAMP
+         WHERE recipient_user_id = ? AND read_at IS NULL'
+    )->execute([$user['id']]);
+    respond(['ok' => true]);
 }
 
 if (preg_match('#^/sac/follows/([a-zA-Z0-9._-]{1,120})$#', $path, $followMatch) && in_array($method, ['PUT', 'DELETE'], true)) {
     $user = requireUser($pdo);
     $handle = strtolower($followMatch[1]);
     if ($handle === 'you') fail(422, 'You cannot follow your own profile.');
+    $notificationsAvailable = notificationsTableExists($pdo);
     if ($method === 'PUT') {
-        $pdo->prepare('INSERT IGNORE INTO sac_follows (user_id, target_handle) VALUES (?, ?)')->execute([$user['id'], $handle]);
+        $targetUserId = followTargetUserId($pdo, $handle);
+        if ($targetUserId === $user['id']) fail(422, 'You cannot connect to your own profile.');
+        $pdo->beginTransaction();
+        try {
+            $insert = $pdo->prepare('INSERT IGNORE INTO sac_follows (user_id, target_handle) VALUES (?, ?)');
+            $insert->execute([$user['id'], $handle]);
+            if ($insert->rowCount() > 0 && $targetUserId !== null && $notificationsAvailable) {
+                $pdo->prepare(
+                    "INSERT INTO sac_notifications (id, recipient_user_id, actor_user_id, type)
+                     VALUES (?, ?, ?, 'connect')"
+                )->execute([uuid(), $targetUserId, $user['id']]);
+            }
+            $pdo->commit();
+        } catch (Throwable $error) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            throw $error;
+        }
     } else {
         $pdo->prepare('DELETE FROM sac_follows WHERE user_id = ? AND target_handle = ?')->execute([$user['id'], $handle]);
     }
-    respond(['ok' => true]);
+    $targetUserId = followTargetUserId($pdo, $handle);
+    if ($targetUserId !== null) {
+        $targetCounts = profileFollowCounts($pdo, $targetUserId, [$handle]);
+    } else {
+        $followersCountQuery = $pdo->prepare('SELECT COUNT(DISTINCT user_id) FROM sac_follows WHERE LOWER(target_handle) = ?');
+        $followersCountQuery->execute([$handle]);
+        $unknownFollowersCount = (int) $followersCountQuery->fetchColumn();
+        $targetCounts = [
+            'followersCount' => $unknownFollowersCount,
+            'followingCount' => 0,
+            'connectionsCount' => 0,
+            'connectedCount' => $unknownFollowersCount,
+            'connectCount' => 0,
+        ];
+    }
+    $currentUserCounts = profileFollowCounts($pdo, $user['id'], [$user['username'] ?? null]);
+    respond(array_merge(
+        ['ok' => true, 'notificationsAvailable' => $notificationsAvailable],
+        $targetCounts,
+        ['currentUserCounts' => $currentUserCounts],
+    ));
 }
 
 if ($path === '/sac/profile' && $method === 'GET') {
@@ -1291,10 +1715,12 @@ if ($path === '/sac/profiles' && $method === 'GET') {
 }
 
 if (preg_match('#^/sac/profile/([a-z0-9._-]{1,40})$#i', $path, $profileMatch) && $method === 'GET') {
-    $stmt = $pdo->prepare('SELECT profile_json FROM community_profiles WHERE username = ?');
+    $stmt = $pdo->prepare('SELECT user_id, username, profile_json FROM community_profiles WHERE username = ?');
     $stmt->execute([strtolower($profileMatch[1])]);
     $row = $stmt->fetch();
-    respond(['profile' => $row ? decodeJson($row['profile_json']) : null]);
+    if (!$row) respond(['profile' => null]);
+    $followCounts = profileFollowCounts($pdo, $row['user_id'], [$row['username']]);
+    respond(['profile' => array_merge(decodeJson($row['profile_json']), ['username' => $row['username']], $followCounts)]);
 }
 
 if ($path === '/sac/profile' && $method === 'PUT') {
@@ -1311,7 +1737,7 @@ if ($path === '/sac/profile' && $method === 'PUT') {
     $accountStmt = $pdo->prepare('SELECT username FROM account_profiles WHERE user_id = ?');
     $accountStmt->execute([$user['id']]);
     $account = $accountStmt->fetch() ?: [];
-    $username = strtolower(trim((string) ($input['username'] ?? $account['username'] ?? $existing['username'] ?? defaultUsername($user['email'], $user['id']))));
+    $username = strtolower(trim((string) ($input['username'] ?? $account['username'] ?? $existing['username'] ?? defaultUsername($pdo, $user['email'], $user['id']))));
     if (!preg_match('/^[a-z0-9._-]{1,40}$/', $username) || $username === 'you') fail(422, 'Choose a valid profile username.');
     $photoId = $existing['photo_media_id'] ?? null;
     $photo = $input['photo'] ?? null;
@@ -1378,7 +1804,7 @@ if ($path === '/sac/account-profile' && in_array($method, ['GET', 'PUT'], true))
     if (!$profile) {
         $username = trim((string) ($user['username'] ?? ''));
         $profile = [
-            'username' => $username !== '' ? $username : defaultUsername($user['email'], $user['id']),
+            'username' => $username !== '' ? $username : defaultUsername($pdo, $user['email'], $user['id']),
             'bio' => '',
             'location' => '',
             'photo_media_id' => null,

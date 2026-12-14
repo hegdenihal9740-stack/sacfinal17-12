@@ -172,15 +172,10 @@ function localDateISO(): string {
   return `${year}-${month}-${day}`;
 }
 
-export function deriveDefaultUsername(email: string, userId: string): string {
+export function deriveDefaultUsername(email: string): string {
   const local = (email.split("@")[0] ?? "")
     .toLowerCase()
     .replace(/[^a-z0-9._-]/g, "")
     .slice(0, 28);
-  const suffix =
-    userId
-      .replace(/[^a-f0-9]/gi, "")
-      .slice(0, 6)
-      .toLowerCase() || "member";
-  return local ? `${local}-${suffix}` : `member-${suffix}`;
+  return local || "member";
 }

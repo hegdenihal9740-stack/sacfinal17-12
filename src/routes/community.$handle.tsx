@@ -31,6 +31,29 @@ function CommunityProfile() {
   const eventListings = usePublicEventListings();
   const st = useExploreState();
   const [followError, setFollowError] = useState("");
+  const [isUpdatingFollow, setIsUpdatingFollow] = useState(false);
+  const [followerCountOverrides, setFollowerCountOverrides] = useState<Record<string, number>>({});
+  const followersCount = isOwner
+    ? st.followersCount
+    : followerCountOverrides[handle.toLowerCase()] ?? profile?.followersCount ?? 0;
+  const followingCount = isOwner ? st.followingCount : profile?.followingCount ?? 0;
+
+  const handleFollowToggle = async () => {
+    if (isUpdatingFollow) return;
+    setIsUpdatingFollow(true);
+    setFollowError("");
+    try {
+      const { followersCount, notificationsAvailable } = await toggleFollow(handle);
+      setFollowerCountOverrides((current) => ({ ...current, [handle.toLowerCase()]: followersCount }));
+      if (!notificationsAvailable) {
+        setFollowError("Connection saved, but notification alerts need the database setup to be completed.");
+      }
+    } catch (error) {
+      setFollowError(error instanceof Error ? error.message : "Could not update your follows.");
+    } finally {
+      setIsUpdatingFollow(false);
+    }
+  };
 
   if (!isOwner && publicState.loading) {
     return <p className="px-5 py-40 text-center text-muted-foreground">Loading profile…</p>;
@@ -78,6 +101,10 @@ function CommunityProfile() {
             <h1 className="break-words font-display text-2xl leading-tight sm:text-4xl md:text-5xl">{profile?.name}</h1>
             {profile && <p className="mt-2 text-[11px] font-bold uppercase tracking-[0.16em] text-gold sm:text-[12px]">{[profile.type, disciplineOf(profile)].filter(Boolean).join(" · ")}</p>}
             {profile?.city && <p className="mt-1.5 flex items-center gap-1.5 text-[13px] text-ink-muted sm:text-[14px]"><MapPin className="h-4 w-4" />{profile.city}</p>}
+            <div className="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-sm text-ink-foreground">
+              <span><strong>{followersCount}</strong> Followers</span>
+              <span><strong>{followingCount}</strong> Following</span>
+            </div>
             <div className="mt-4">
               {isOwner ? (
                 <Link to="/community-profile" className="inline-flex h-10 items-center rounded-lg bg-ink-soft px-6 text-[12px] font-bold uppercase tracking-[0.14em] hover:opacity-80">
@@ -85,8 +112,18 @@ function CommunityProfile() {
                 </Link>
               ) : (
                 <div>
-                  <button onClick={() => { void toggleFollow(handle).then(() => setFollowError("")).catch((error) => setFollowError(error instanceof Error ? error.message : "Could not update your follows.")); }} aria-pressed={on} className={cn("h-10 rounded-lg px-7 text-[12px] font-bold uppercase tracking-[0.14em]", on ? "bg-ink-soft" : "bg-primary text-primary-foreground")}>
-                    {on ? "Connected" : "Connect"}
+                  <button
+                    type="button"
+                    onClick={() => void handleFollowToggle()}
+                    disabled={isUpdatingFollow}
+                    aria-pressed={on}
+                    aria-busy={isUpdatingFollow}
+                    className={cn(
+                      "inline-flex min-h-12 min-w-36 items-center justify-center rounded-2xl px-7 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-wait disabled:opacity-60",
+                      on ? "bg-ink-soft hover:bg-ink-soft/80" : "bg-primary text-primary-foreground hover:opacity-90",
+                    )}
+                  >
+                    {isUpdatingFollow ? (on ? "Disconnecting…" : "Connecting…") : on ? "Connected" : "Connect"}
                   </button>
                   {followError && <p role="alert" className="mt-2 text-xs text-destructive">{followError}</p>}
                 </div>

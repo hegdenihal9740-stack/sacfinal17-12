@@ -1,13 +1,11 @@
-import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
+import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { PasswordInput } from "@/components/site/PasswordInput";
-import { EventArtwork } from "@/components/site/EventArtwork";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { formatPrice } from "@/lib/data";
-import { useSaved } from "@/lib/saved";
 import { cn } from "@/lib/utils";
 import { apiUrl } from "@/lib/api";
 import {
   AUTH_RETURN_KEY,
+  type AccountType,
   checkAccountUsernameAvailability,
   completeGoogleLogin,
   decodeGoogleRegistrationPrefill,
@@ -17,8 +15,6 @@ import {
   requestPasswordReset,
   useSacAuth,
 } from "@/lib/auth";
-import { useBookings } from "@/lib/bookings";
-import { usePublicEventListings } from "@/lib/event-listings";
 
 export const Route = createFileRoute("/login")({
   head: () => ({
@@ -34,105 +30,10 @@ export const Route = createFileRoute("/login")({
   component: ProfilePage,
 });
 
-type Tab = "All" | "Purchased" | "Saved";
-
-function Tickets() {
-  const [tab, setTab] = useState<Tab>("All");
-  const saved = useSaved();
-  const bookings = useBookings();
-  const submittedEvents = usePublicEventListings();
-  const allEvents = submittedEvents;
-  const bookingEntries = bookings.flatMap((booking) => {
-    const event = allEvents.find((item) => item.slug === booking.eventSlug);
-    return event
-      ? [
-          {
-            key: booking.id,
-            event,
-            caption: `Booking ${booking.status} · ${booking.ticketType === "vip" ? "VIP" : "General"} · ${formatPrice(booking.totalPrice)} · ${booking.code}`,
-          },
-        ]
-      : [];
-  });
-  const savedEntries = allEvents
-    .filter((event) => saved.includes(event.slug))
-    .map((event) => ({ key: event.slug, event, caption: "Saved event" }));
-  const list =
-    tab === "Purchased"
-      ? bookingEntries
-      : tab === "Saved"
-        ? savedEntries
-        : [
-            ...bookingEntries,
-            ...savedEntries.filter(
-              (savedEvent) =>
-                !bookingEntries.some((booking) => booking.event.slug === savedEvent.event.slug),
-            ),
-          ];
-  return (
-    <section id="tickets" className="mt-6 w-full max-w-md bg-background p-6 text-foreground">
-      <h2 className="font-display text-3xl">Tickets</h2>
-      <div role="tablist" className="mt-4 flex gap-1 border-b">
-        {(["All", "Purchased", "Saved"] as const).map((t) => (
-          <button
-            key={t}
-            role="tab"
-            aria-selected={tab === t}
-            onClick={() => setTab(t)}
-            className={cn(
-              "relative px-3 py-2.5 text-[12px] font-bold uppercase tracking-[0.16em]",
-              tab === t ? "text-foreground" : "text-muted-foreground",
-            )}
-          >
-            {t}
-            <span
-              className={cn(
-                "absolute inset-x-2 -bottom-px h-0.5 bg-primary transition-transform",
-                tab === t ? "scale-x-100" : "scale-x-0",
-              )}
-            />
-          </button>
-        ))}
-      </div>
-      <ul className="mt-4 space-y-3">
-        {list.map(({ key, event, caption }) => (
-          <li key={key}>
-            <Link
-              to="/event/$slug"
-              params={{ slug: event.slug }}
-              className="flex items-center gap-3"
-            >
-              <span className="relative aspect-[4/5] h-12 shrink-0 overflow-hidden">
-                <EventArtwork
-                  src={event.img}
-                  sources={event.gallery}
-                  alt=""
-                  className="absolute inset-0 h-full w-full object-cover"
-                />
-              </span>
-              <span className="min-w-0">
-                <span className="block truncate text-sm font-semibold">{event.name}</span>
-                <span className="block truncate text-xs text-muted-foreground">
-                  {event.date} · {event.city}
-                </span>
-                <span className="block truncate text-[11px] text-muted-foreground">{caption}</span>
-              </span>
-            </Link>
-          </li>
-        ))}
-        {list.length === 0 && (
-          <li className="text-sm text-muted-foreground">
-            {tab === "Purchased" ? "No bookings yet." : "Nothing saved yet."}
-          </li>
-        )}
-      </ul>
-    </section>
-  );
-}
-
 function ProfilePage() {
   const router = useRouter();
   const [mode, setMode] = useState<"login" | "register">("login");
+  const [accountType, setAccountType] = useState<AccountType | null>(null);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [username, setUsername] = useState("");
@@ -220,6 +121,10 @@ function ProfilePage() {
       setGoogleRegistrationToken(registrationToken);
       setName(prefill.name);
       setEmail(prefill.email);
+      const requestedAccountType = fragment.get("account_type");
+      if (requestedAccountType === "business" || requestedAccountType === "personal") {
+        setAccountType(requestedAccountType);
+      }
       setMode("register");
       setNotice("Choose a username and password to finish creating your account.");
       return;
@@ -232,6 +137,7 @@ function ProfilePage() {
         google_state: "Google sign-in could not be verified. Please try again.",
         google_callback: "Google sign-in could not be completed. Please try again.",
         google_account: "Use a Google account with a verified email address.",
+        google_account_type: "Choose the account type associated with this account.",
       };
       setError(messages[oauthError] ?? "Google sign-in could not be completed. Please try again.");
       return;
@@ -267,6 +173,7 @@ function ProfilePage() {
     setBusy(true);
     try {
       if (mode === "register") {
+        if (!accountType) throw new Error("Choose Personal or Business to continue.");
         if (!validUsername) throw new Error("Choose a username with 3-30 letters, numbers, dots, underscores or hyphens.");
         if (usernameAvailabilityStatus === "checking") throw new Error("Wait for the username availability check to finish.");
         if (usernameAvailabilityStatus === "taken") throw new Error("That username is already taken. Choose another.");
@@ -275,20 +182,17 @@ function ProfilePage() {
             registrationToken: googleRegistrationToken,
             username: username.trim().toLowerCase(),
             password,
+            accountType,
           });
         } else {
           if (!name.trim()) throw new Error("Please enter your name.");
-          const signedIn = await registerAccount({
+          await registerAccount({
             name: name.trim(),
             email: email.trim(),
             username: username.trim().toLowerCase(),
             password,
+            accountType,
           });
-          if (!signedIn) {
-            setNotice("Check your email to verify your address, then log in.");
-            setMode("login");
-            return;
-          }
         }
       } else {
         await loginAccount(email, password);
@@ -308,16 +212,50 @@ function ProfilePage() {
           {mode === "login" ? "Welcome back" : "Create account"}
         </h1>
         <p className="mt-2 text-sm text-muted-foreground">
-          {googleRegistrationToken
-            ? "Finish setting up your Google account."
-            : mode === "login"
-              ? "Log in to continue."
-              : "Register to list and manage events."}
+          {mode === "login"
+            ? "Log in to continue."
+            : !accountType
+              ? "Choose an account type to continue."
+              : googleRegistrationToken
+                ? "Finish setting up your Google account."
+                : "Register to list and manage events."}
         </p>
-        {!googleRegistrationToken && (
+        {mode === "register" && (
+        <fieldset className="mt-5">
+          <legend className="mb-2 text-xs font-semibold">Account type</legend>
+          <div className="grid grid-cols-2 gap-2">
+            {([
+              ["personal", "Personal", "Browse events"],
+              ["business", "Business", "List events"],
+            ] as const).map(([type, title, description]) => (
+              <label
+                key={type}
+                className={cn(
+                  "flex cursor-pointer items-start gap-2 border p-3 transition-colors",
+                  accountType === type ? "border-primary bg-primary/5" : "border-border hover:border-muted-foreground",
+                )}
+              >
+                <input
+                  type="radio"
+                  name="accountType"
+                  value={type}
+                  checked={accountType === type}
+                  onChange={() => setAccountType(type)}
+                  className="mt-0.5 accent-primary"
+                />
+                <span>
+                  <span className="block text-xs font-bold">{title}</span>
+                  <span className="mt-0.5 block text-[11px] text-muted-foreground">{description}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        )}
+        {(mode === "login" || accountType !== null) && !googleRegistrationToken && (
           <>
             <a
-              href={apiUrl("/auth/google")}
+              href={apiUrl(`/auth/google${mode === "register" ? `?account_type=${accountType}` : ""}`)}
               className="mt-8 flex w-full items-center justify-center gap-3 border border-border bg-background px-4 py-3.5 text-sm font-semibold text-foreground transition-colors hover:bg-muted"
             >
               <span aria-hidden="true" className="font-bold text-[#4285F4]">
@@ -332,18 +270,20 @@ function ProfilePage() {
             </div>
           </>
         )}
-        {mode === "register" && (
-          <input
-            required
-            name="name"
-            autoComplete="name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            readOnly={Boolean(googleRegistrationToken)}
-            placeholder="Full name"
-            className="mt-4 w-full border-b-2 border-foreground bg-transparent py-3 outline-none"
-          />
-        )}
+        {(mode === "login" || accountType !== null) && (
+          <>
+          {mode === "register" && (
+            <input
+              required
+              name="name"
+              autoComplete="name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              readOnly={Boolean(googleRegistrationToken)}
+              placeholder="Full name"
+              className="mt-4 w-full border-b-2 border-foreground bg-transparent py-3 outline-none"
+            />
+          )}
         <input
           required
           name={mode === "register" ? "email" : "identifier"}
@@ -438,8 +378,9 @@ function ProfilePage() {
         )}
         {mode === "register" && (
           <p className="mt-3 text-xs text-muted-foreground">
-            Your account is stored in this MySQL database. Existing account data must be imported
-            separately.
+            {accountType === "business"
+              ? "Business accounts can list and manage events."
+              : "Your account is stored in this MySQL database. Existing account data must be imported separately."}
           </p>
         )}
         {error && (
@@ -460,10 +401,13 @@ function ProfilePage() {
                 ? "Create account"
                 : "Register"}
         </button>
+        </>
+        )}
         <button
           type="button"
           onClick={() => {
             setMode(mode === "login" ? "register" : "login");
+            setAccountType(null);
             setName("");
             setEmail("");
             setUsername("");
@@ -478,7 +422,6 @@ function ProfilePage() {
           {mode === "login" ? "New here? Create an account" : "Already have an account? Log in"}
         </button>
       </form>
-      <Tickets />
     </div>
   );
 }

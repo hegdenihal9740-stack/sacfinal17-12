@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { CheckCircle2, LifeBuoy, UserRound } from "lucide-react";
+import { CheckCircle2, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -133,12 +133,10 @@ export function SupportRequestDialog({
         ) : (
           <>
             <div className="flex items-start gap-3">
-              <div className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-primary/10 text-primary ring-1 ring-primary/15">
-                <LifeBuoy aria-hidden="true" className="h-5 w-5" />
-              </div>
               <div className="min-w-0 flex-1">
                 <p className="mb-1 text-[10px] font-bold uppercase tracking-[0.2em] text-primary">
-                  SAC Community · Support desk
+                  <span className="text-foreground">SAC</span>{" "}
+                  <span>COMMUNITY</span>
                 </p>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <DialogTitle className="min-w-0 font-sans text-2xl font-extrabold tracking-tight sm:text-3xl">
@@ -184,7 +182,6 @@ export function SupportRequestDialog({
                   autoComplete="tel-national"
                   maxLength={10}
                   pattern="[0-9]{10}"
-                  placeholder="10-digit mobile number"
                   required
                   value={request.phone}
                   onChange={(event) => update("phone", normalizeSupportPhone(event.target.value))}

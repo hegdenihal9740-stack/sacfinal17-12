@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { z } from "zod";
-import { CalendarDays, CheckCircle2, ChevronDown, Eye, LogIn, Save, X } from "lucide-react";
+import { CalendarDays, CheckCircle2, Eye, LogIn, Save, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { categories, type Category } from "@/lib/data";
 import {
@@ -15,15 +15,18 @@ import {
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
-  eventMetadataOptions,
-  getDomainMetadataFields,
-  normalizeAudienceSelection,
-} from "@/lib/event-filters";
-import { AUTH_RETURN_KEY, useSacAuth } from "@/lib/auth";
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { AUTH_RETURN_KEY, isBusinessAccount, useSacAuth } from "@/lib/auth";
 import {
   appendEventListingImages,
   clearEventListingAutosave,
   eventListingValuesFromForm,
+  type EventListingDraft,
   formatEventDateRange,
   imageFileToDataUrl,
   loadMyEventListings,
@@ -52,21 +55,28 @@ export const Route = createFileRoute("/list-event")({
 });
 
 const field =
-  "w-full border-b-2 border-foreground/80 bg-transparent py-2 text-sm outline-none transition-colors placeholder:text-muted-foreground focus:border-primary";
+  "h-11 w-full rounded-md border border-input bg-background px-3 text-sm shadow-sm outline-none transition-[border-color,box-shadow] placeholder:text-muted-foreground hover:border-muted-foreground/50 focus:border-foreground/60 focus:ring-2 focus:ring-foreground/10 read-only:cursor-not-allowed read-only:bg-muted/40";
 const label = "block text-[11px] font-bold uppercase tracking-[0.16em] text-muted-foreground";
+const listingSteps = ["01", "02", "03", "04"] as const;
+type ListingStep = (typeof listingSteps)[number];
 
 function F({
   l,
   children,
   wide,
+  required = false,
 }: {
   l: string;
   children: ReactNode;
   wide?: boolean;
+  required?: boolean;
 }) {
   return (
     <label className={cn("block min-w-0", wide && "md:col-span-2")}>
-      <span className={label}>{l}</span>
+      <span className={label}>
+        {l}
+        {required && <span aria-hidden="true" className="ml-1 text-primary">*</span>}
+      </span>
       {children}
     </label>
   );
@@ -77,35 +87,21 @@ function Section({
   title,
   children,
   open,
-  onToggle,
 }: {
   n: string;
   title: string;
   children: ReactNode;
   open: boolean;
-  onToggle: () => void;
 }) {
   const contentId = `event-listing-section-${n}`;
 
   return (
-    <section className="border-t border-border pt-3">
+    <section hidden={!open} className="border-t border-border pt-3">
       <h2>
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-controls={contentId}
-          onClick={onToggle}
-          className="flex w-full items-center justify-between gap-3 py-1 text-left"
-        >
-          <span className="flex items-baseline gap-3 font-display text-xl sm:text-2xl">
-            <span className="text-primary">{n}</span>
-            {title}
-          </span>
-          <ChevronDown
-            aria-hidden="true"
-            className={cn("h-4 w-4 shrink-0 transition-transform", open && "rotate-180")}
-          />
-        </button>
+        <span className="flex items-baseline gap-3 py-1 font-display text-xl sm:text-2xl">
+          <span className="text-primary">{n}</span>
+          {title}
+        </span>
       </h2>
       <fieldset
         id={contentId}
@@ -170,47 +166,31 @@ function restoreDateFieldControls(form: HTMLFormElement, name: string) {
   if (input && value instanceof HTMLInputElement) input.value = dateISOToInput(value.value);
 }
 
-function syncTimeFieldValue(form: HTMLFormElement, name: string) {
-  const hour = form.querySelector<HTMLSelectElement>(`[data-time-name="${name}"][data-time-part="hour"]`);
-  const minute = form.querySelector<HTMLSelectElement>(`[data-time-name="${name}"][data-time-part="minute"]`);
-  const period = form.querySelector<HTMLSelectElement>(`[data-time-name="${name}"][data-time-part="period"]`);
-  const value = form.elements.namedItem(name);
-  if (!hour || !minute || !period || !(value instanceof HTMLInputElement)) return;
-
-  const hasSelection = !!hour.value || !!minute.value || !!period.value;
-  const isComplete = !!hour.value && !!minute.value && !!period.value;
-  hour.setCustomValidity(hasSelection && !isComplete ? "Choose an hour, minute and AM/PM." : "");
-  if (!isComplete) {
-    value.value = "";
-    return;
+function updateInvalidFieldStyles(section: HTMLElement) {
+  const controls = section.querySelectorAll<
+    HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
+  >("input, select, textarea");
+  for (const control of controls) {
+    const invalid = !control.validity.valid;
+    control.classList.toggle("border-b-2", invalid);
+    control.classList.toggle("border-b-destructive", invalid);
   }
 
-  value.value = timeTo24Hour(hour.value, minute.value, period.value) ?? "";
-}
-
-function syncTimeFieldValues(form: HTMLFormElement) {
-  syncTimeFieldValue(form, "startTime");
-  syncTimeFieldValue(form, "endTime");
-}
-
-function restoreTimeFieldControls(form: HTMLFormElement, name: string) {
-  const hour = form.querySelector<HTMLSelectElement>(`[data-time-name="${name}"][data-time-part="hour"]`);
-  const minute = form.querySelector<HTMLSelectElement>(`[data-time-name="${name}"][data-time-part="minute"]`);
-  const period = form.querySelector<HTMLSelectElement>(`[data-time-name="${name}"][data-time-part="period"]`);
-  const value = form.elements.namedItem(name);
-  if (!hour || !minute || !period || !(value instanceof HTMLInputElement)) return;
-
-  const time = timeFrom24Hour(value.value);
-  if (!time) {
-    hour.value = "";
-    minute.value = "";
-    period.value = "";
-    return;
+  for (const timeField of section.querySelectorAll<HTMLElement>("[data-time-field]")) {
+    const invalid = timeField.querySelector(":invalid") !== null;
+    for (const trigger of timeField.querySelectorAll<HTMLButtonElement>('[role="combobox"]')) {
+      trigger.classList.toggle("border-destructive", invalid);
+      if (invalid) trigger.setAttribute("aria-invalid", "true");
+      else trigger.removeAttribute("aria-invalid");
+    }
   }
+}
 
-  hour.value = time.hour;
-  minute.value = time.minute;
-  period.value = time.period;
+function getVisibleInvalidControl(
+  control: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
+): HTMLElement {
+  const timeField = control.closest<HTMLElement>("[data-time-field]");
+  return timeField?.querySelector<HTMLButtonElement>('[role="combobox"]') ?? control;
 }
 
 function dateFromISO(value: string | null): Date | undefined {
@@ -240,12 +220,10 @@ function DateField({
   label: fieldLabel,
   name,
   required = false,
-  hint,
 }: {
   label: string;
   name: string;
   required?: boolean;
-  hint?: string;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [calendarOpen, setCalendarOpen] = useState(false);
@@ -261,8 +239,9 @@ function DateField({
     <div className="block min-w-0">
       <label htmlFor={`event-date-${name}`} className={label}>
         {fieldLabel}
+        {required && <span aria-hidden="true" className="ml-1 text-primary">*</span>}
       </label>
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 items-center gap-1">
         <input
           ref={inputRef}
           id={`event-date-${name}`}
@@ -273,7 +252,7 @@ function DateField({
           maxLength={10}
           required={required}
           placeholder="DD/MM/YYYY"
-          className={cn(field, "w-auto min-w-0 flex-1")}
+          className={cn(field, "h-9 w-32 max-w-32 min-w-0 flex-1 px-1 text-xs")}
           onInput={(event) => {
             const input = event.currentTarget;
             input.value = formatDateInput(input.value);
@@ -309,7 +288,7 @@ function DateField({
             <button
               type="button"
               aria-label={`Choose ${fieldLabel.toLowerCase()}`}
-              className="flex h-10 w-10 shrink-0 items-center justify-center border-b-2 border-foreground/80 text-muted-foreground transition-colors hover:border-primary hover:text-primary"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-input bg-background text-muted-foreground shadow-sm transition-colors hover:border-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/10"
             >
               <CalendarDays aria-hidden="true" className="h-4 w-4" />
             </button>
@@ -342,104 +321,90 @@ function DateField({
         </Popover>
       </div>
       <input type="hidden" name={name} />
-      <span className="mt-1 block text-xs text-muted-foreground">
-        Day / month / 4-digit year{hint ? ` · ${hint}` : ""}
-      </span>
     </div>
   );
 }
 
-function TimeField({ label: fieldLabel, name, required = false }: { label: string; name: string; required?: boolean }) {
-  return (
-    <F l={`${fieldLabel} (AM/PM)`}>
-      <div className="grid grid-cols-[1fr_1fr_auto] gap-2">
-        <select
-          data-time-name={name}
-          data-time-part="hour"
-          aria-label={`${fieldLabel} hour`}
-          required={required}
-          defaultValue=""
-          className={field}
-        >
-          <option value="">Hour</option>
-          {Array.from({ length: 12 }, (_, index) => String(index + 1)).map((hour) => (
-            <option key={hour} value={hour}>{hour}</option>
-          ))}
-        </select>
-        <select
-          data-time-name={name}
-          data-time-part="minute"
-          aria-label={`${fieldLabel} minute`}
-          required={required}
-          defaultValue=""
-          className={field}
-        >
-          <option value="">Minute</option>
-          {Array.from({ length: 60 }, (_, minute) => String(minute).padStart(2, "0")).map((minute) => (
-            <option key={minute} value={minute}>{minute}</option>
-          ))}
-        </select>
-        <select
-          data-time-name={name}
-          data-time-part="period"
-          aria-label={`${fieldLabel} AM or PM`}
-          required={required}
-          defaultValue=""
-          className={field}
-        >
-          <option value="">AM/PM</option>
-          <option value="AM">AM</option>
-          <option value="PM">PM</option>
-        </select>
-      </div>
-      <input type="hidden" name={name} />
-    </F>
-  );
-}
-
-function MultiSelectField({
-  legend,
+function TimeField({
+  label: fieldLabel,
   name,
-  options,
-  hidden = false,
-  selectAll = false,
+  value = "",
+  required = false,
 }: {
-  legend: string;
+  label: string;
   name: string;
-  options: readonly string[];
-  hidden?: boolean;
-  selectAll?: boolean;
+  value?: string;
+  required?: boolean;
 }) {
+  const [parts, setParts] = useState(() => timeFrom24Hour(value) ?? {
+    hour: "",
+    minute: "",
+    period: "",
+  });
+  const selectionRequired = required || !!parts.hour || !!parts.minute || !!parts.period;
+  const storedValue =
+    parts.hour && parts.minute && parts.period
+      ? timeTo24Hour(parts.hour, parts.minute.padStart(2, "0"), parts.period) ?? ""
+      : "";
+
+  useEffect(() => {
+    setParts(timeFrom24Hour(value) ?? { hour: "", minute: "", period: "" });
+  }, [value]);
+
   return (
-    <fieldset hidden={hidden} disabled={hidden} className="col-span-full">
-      <legend className={label}>{legend}</legend>
-      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2">
-        {options.map((option) => (
-          <label key={option} className="flex items-center gap-2 text-sm">
-            <input
-              name={name}
-              type="checkbox"
-              value={option}
-              className="accent-[var(--color-primary)]"
-              onChange={selectAll ? (event) => {
-                const inputs = Array.from(
-                  event.currentTarget.closest("fieldset")?.querySelectorAll<HTMLInputElement>(`input[name="${name}"]`) ?? [],
-                );
-                const selected = normalizeAudienceSelection(
-                  inputs.filter((input) => input.checked).map((input) => input.value),
-                  event.currentTarget.value,
-                  event.currentTarget.checked,
-                );
-                inputs.forEach((input) => {
-                  input.checked = selected.includes(input.value);
-                });
-              } : undefined}
-            />
-            {option}
-          </label>
-        ))}
+    <F l={fieldLabel} required={required}>
+      <div data-time-field={fieldLabel} className="flex w-fit max-w-full items-center gap-1">
+        <input
+          type="text"
+          inputMode="numeric"
+          aria-label={`${fieldLabel} hour`}
+          value={parts.hour}
+          onChange={(event) => setParts((current) => ({
+            ...current,
+            hour: event.target.value.replace(/\D/g, "").slice(0, 2),
+          }))}
+          placeholder="HH"
+          maxLength={2}
+          pattern="(?:[1-9]|1[0-2])"
+          required={selectionRequired}
+          className={cn(field, "w-14 px-1 text-center")}
+        />
+        <span aria-hidden="true" className="text-muted-foreground">:</span>
+        <input
+          type="text"
+          inputMode="numeric"
+          aria-label={`${fieldLabel} minute`}
+          value={parts.minute}
+          onChange={(event) => setParts((current) => ({
+            ...current,
+            minute: event.target.value.replace(/\D/g, "").slice(0, 2),
+          }))}
+          placeholder="MM"
+          maxLength={2}
+          pattern="[0-5]?[0-9]"
+          required={selectionRequired}
+          className={cn(field, "w-14 px-1 text-center")}
+        />
+        <Select
+          value={parts.period}
+          onValueChange={(period) => setParts((current) => ({ ...current, period }))}
+          required={selectionRequired}
+        >
+          <SelectTrigger
+            aria-label={`${fieldLabel} AM or PM`}
+            aria-required={selectionRequired}
+            className="h-11 w-[5.25rem] px-2 text-sm"
+          >
+            <SelectValue placeholder="AM/PM" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="AM">AM</SelectItem>
+            <SelectItem value="PM">PM</SelectItem>
+          </SelectContent>
+        </Select>
       </div>
-    </fieldset>
+      <input type="hidden" name={name} value={storedValue} readOnly />
+    </F>
   );
 }
 
@@ -447,14 +412,16 @@ function ListEventPage() {
   const { draft: editingDraftId } = Route.useSearch();
   const { account, ready: authReady } = useSacAuth();
   const accountId = account?.id;
+  const canListEvents = isBusinessAccount(account);
   const [doneStatus, setDoneStatus] = useState<"draft" | "pending_review" | "published" | null>(null);
   const [paid, setPaid] = useState<"free" | "paid">("free");
   const [selectedDomain, setSelectedDomain] = useState<Category | "">("");
-  const [openSection, setOpenSection] = useState("01");
+  const [activeStep, setActiveStep] = useState<ListingStep>("01");
   const [savingListing, setSavingListing] = useState(false);
   const signedIn = !!account;
   const [restored, setRestored] = useState(false);
   const [draftError, setDraftError] = useState("");
+  const [stepError, setStepError] = useState("");
   const [previewValues, setPreviewValues] = useState<EventListingValues | null>(null);
   const [validationAttempt, setValidationAttempt] = useState(0);
   const [previewImageNames, setPreviewImageNames] = useState<string[]>([]);
@@ -465,11 +432,12 @@ function ListEventPage() {
   const [editingPublished, setEditingPublished] = useState(false);
   const [editingUnderReview, setEditingUnderReview] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
-  const pendingInvalidControl = useRef<
-    HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null
-  >(null);
+  const pendingInvalidControl = useRef<HTMLElement | null>(null);
   const saveTimer = useRef<number | null>(null);
-  const domainMetadataFields = getDomainMetadataFields(selectedDomain);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }, [editingDraftId]);
 
   useEffect(() => {
     if (!validationAttempt) return;
@@ -479,82 +447,102 @@ function ListEventPage() {
     const frame = window.requestAnimationFrame(() => {
       invalidControl.focus({ preventScroll: true });
       invalidControl.scrollIntoView({ behavior: "smooth", block: "center" });
-      invalidControl.reportValidity();
     });
     return () => window.cancelAnimationFrame(frame);
   }, [validationAttempt]);
 
   useEffect(() => {
-    if (!authReady || !accountId) return;
+    if (!authReady || !accountId || !canListEvents) return;
     let active = true;
+    const restoreDraft = (
+      draft:
+        | EventListingDraft
+        | NonNullable<ReturnType<typeof readEventListingAutosave>>,
+    ) => {
+      setSelectedDomain(isCategory(draft.values.domain) ? draft.values.domain : "");
+      setValuesToRestore({
+        ...draft.values,
+        ...(draft.values.generalTicketPrice || !draft.values.ticketPrice
+          ? {}
+          : { generalTicketPrice: draft.values.ticketPrice.replace(/[^\d.]/g, "") }),
+      });
+      setPaid(draft.paid);
+      const images =
+        draft.imageDataUrls ??
+        (draft.imageDataUrl ? [draft.imageDataUrl] : (draft.imageUrls ?? []));
+      setImageDataUrls(images);
+      setPreviewImageNames(
+        images.map((_, index) => `Saved event image ${index + 1}`),
+      );
+      if ("id" in draft) {
+        setCurrentDraftId(draft.id);
+        setEditingPublished(draft.status === "published" || draft.hasPublishedVersion === true);
+        setEditingUnderReview(
+          draft.status === "pending_review" || draft.status === "needs_changes",
+        );
+      }
+    };
+
+    let localDraftFound = false;
     try {
-      void loadMyEventListings(accountId)
-        .then(() => {
-          if (!active) return;
-          try {
-            const savedDraft = editingDraftId ? readEventListingDraft(editingDraftId) : null;
-            if (editingDraftId && !savedDraft)
-              throw new Error("The event draft could not be found.");
-            const draft = savedDraft ?? readEventListingAutosave();
-            if (draft && formRef.current) {
-              setSelectedDomain(isCategory(draft.values.domain) ? draft.values.domain : "");
-              setValuesToRestore({
-                ...draft.values,
-                ...(draft.values.generalTicketPrice || !draft.values.ticketPrice
-                  ? {}
-                  : { generalTicketPrice: draft.values.ticketPrice.replace(/[^\d.]/g, "") }),
-              });
-              setPaid(draft.paid);
-              const images =
-                draft.imageDataUrls ??
-                (draft.imageDataUrl ? [draft.imageDataUrl] : (draft.imageUrls ?? []));
-              setImageDataUrls(images);
-              if (images.length)
-                setPreviewImageNames(images.map((_, index) => `Saved event image ${index + 1}`));
-              if (savedDraft) setCurrentDraftId(savedDraft.id);
-              if (savedDraft) {
-                setEditingPublished(savedDraft.status === "published" || savedDraft.hasPublishedVersion === true);
-                setEditingUnderReview(savedDraft.status === "pending_review" || savedDraft.status === "needs_changes");
-              }
-            }
-          } catch (error) {
-            setDraftError(
-              error instanceof Error
-                ? error.message
-                : "The saved event draft could not be restored.",
-            );
-          } finally {
-            setRestored(true);
-          }
-        })
-        .catch((error) => {
-          if (active) {
-            setDraftError(
-              error instanceof Error ? error.message : "Your event listings could not be loaded.",
-            );
-            setRestored(true);
-          }
-        });
+      const localDraft = editingDraftId
+        ? readEventListingDraft(editingDraftId)
+        : readEventListingAutosave();
+      if (localDraft) {
+        restoreDraft(localDraft);
+        localDraftFound = true;
+      }
+      if (!editingDraftId || localDraftFound) setRestored(true);
     } catch (error) {
       setDraftError(
         error instanceof Error ? error.message : "The saved event draft could not be restored.",
       );
+      setRestored(true);
     }
+
+    void loadMyEventListings(accountId)
+      .then(() => {
+        if (!active || !editingDraftId || localDraftFound) return;
+        try {
+          const savedDraft = readEventListingDraft(editingDraftId);
+          if (!savedDraft) throw new Error("The event draft could not be found.");
+          restoreDraft(savedDraft);
+        } catch (error) {
+          setDraftError(
+            error instanceof Error
+              ? error.message
+              : "The saved event draft could not be restored.",
+          );
+        } finally {
+          setRestored(true);
+        }
+      })
+      .catch((error) => {
+        if (!active) return;
+        setDraftError(
+          error instanceof Error ? error.message : "Your event listings could not be loaded.",
+        );
+        setRestored(true);
+      });
+
     return () => {
       active = false;
     };
-  }, [accountId, authReady, editingDraftId]);
+  }, [accountId, authReady, canListEvents, editingDraftId]);
 
   useEffect(() => {
     const form = formRef.current;
     if (!form || !valuesToRestore) return;
 
     Object.entries(valuesToRestore).forEach(([name, value]) => {
+      if (name === "startTime" || name === "endTime") return;
       const field = form.elements.namedItem(name);
       if (field instanceof RadioNodeList) {
-        const selectedValues = name === "audiences"
-          ? normalizeAudienceSelection(Array.isArray(value) ? value : typeof value === "string" ? [value] : [])
-          : Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
+        const selectedValues = Array.isArray(value)
+          ? value
+          : typeof value === "string"
+            ? [value]
+            : [];
         for (const element of Array.from(field)) {
           if (element instanceof HTMLInputElement && element.type === "checkbox") {
             element.checked = selectedValues.includes(element.value);
@@ -572,10 +560,7 @@ function ListEventPage() {
     });
     restoreDateFieldControls(form, "eventDate");
     restoreDateFieldControls(form, "eventEndDate");
-    restoreTimeFieldControls(form, "startTime");
-    restoreTimeFieldControls(form, "endTime");
     syncEventDateRangeValidity(form);
-    syncTimeFieldValues(form);
   }, [valuesToRestore]);
 
   useEffect(
@@ -630,11 +615,74 @@ function ListEventPage() {
     }
   };
 
+  const goToNextStep = () => {
+    const form = formRef.current;
+    if (!form) return;
+
+    syncEventDateRangeValidity(form);
+    const section = form.querySelector<HTMLElement>(
+      `[data-listing-section="${activeStep}"]`,
+    );
+    if (!section) throw new Error(`Event listing step ${activeStep} could not be found.`);
+
+    const invalidControls = Array.from(
+      section.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+        ":invalid",
+      ),
+    );
+    if (invalidControls.length > 0) {
+      const invalidFields = Array.from(
+        new Set(
+          invalidControls.map((control) => {
+            const timeLabel = control.closest<HTMLElement>("[data-time-field]")?.dataset["timeField"];
+            if (timeLabel) return timeLabel;
+            const accessibleLabel = control.getAttribute("aria-label");
+            if (accessibleLabel) {
+              return accessibleLabel.replace(/\s+(?:hour|minute|AM or PM)$/i, "");
+            }
+            return control.labels?.[0]?.textContent?.replace(/\*/g, "").trim() ?? control.name;
+          }),
+        ),
+      );
+      const invalidControl = invalidControls[0];
+      if (!invalidControl) return;
+      section.dataset["validationAttempted"] = "true";
+      updateInvalidFieldStyles(section);
+      pendingInvalidControl.current = getVisibleInvalidControl(invalidControl);
+      setStepError(`Please complete or correct: ${invalidFields.join(", ")}.`);
+      setValidationAttempt((attempt) => attempt + 1);
+      return;
+    }
+
+    const nextStep = listingSteps[listingSteps.indexOf(activeStep) + 1];
+    if (!nextStep) return;
+    delete section.dataset["validationAttempted"];
+    updateInvalidFieldStyles(section);
+    setStepError("");
+    setActiveStep(nextStep);
+    window.requestAnimationFrame(() => {
+      formRef.current
+        ?.querySelector(`[data-listing-section="${nextStep}"]`)
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  };
+
+  const goToPreviousStep = () => {
+    const previousStep = listingSteps[listingSteps.indexOf(activeStep) - 1];
+    if (!previousStep) return;
+    setStepError("");
+    setActiveStep(previousStep);
+    window.requestAnimationFrame(() => {
+      formRef.current
+        ?.querySelector(`[data-listing-section="${previousStep}"]`)
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  };
+
   const openPreview = () => {
     const form = formRef.current;
     if (!form) return;
     syncEventDateRangeValidity(form);
-    syncTimeFieldValues(form);
     const invalidControl = form.querySelector<
       HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
     >(":invalid");
@@ -642,11 +690,16 @@ function ListEventPage() {
       const sectionId = invalidControl.closest("[data-listing-section]")?.getAttribute(
         "data-listing-section",
       );
-      pendingInvalidControl.current = invalidControl;
-      if (sectionId) setOpenSection(sectionId);
+      pendingInvalidControl.current = getVisibleInvalidControl(invalidControl);
+      const invalidStep = listingSteps.find((step) => step === sectionId);
+      if (invalidStep) {
+        setActiveStep(invalidStep);
+        setStepError("Complete the required fields before previewing your event.");
+      }
       setValidationAttempt((attempt) => attempt + 1);
       return;
     }
+    setStepError("");
     if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
     try {
       saveEventListingAutosave(eventListingValuesFromForm(form), paid, imageDataUrls);
@@ -682,6 +735,25 @@ function ListEventPage() {
             className="mt-8 block w-full bg-primary py-4 text-[12px] font-bold uppercase tracking-[0.16em] text-primary-foreground"
           >
             Continue
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  if (!canListEvents) {
+    return (
+      <div className="flex min-h-[100svh] items-center justify-center bg-ink px-4 pb-16 pt-24 text-ink-foreground sm:px-6 md:pt-28">
+        <div className="w-full max-w-md bg-background p-8 text-center text-foreground sm:p-10">
+          <h1 className="font-display text-4xl leading-none">Business account required</h1>
+          <p className="mt-3 text-sm text-muted-foreground">
+            Event listing is available to Business accounts. You can continue browsing published events with your Personal account.
+          </p>
+          <Link
+            to="/events"
+            className="mt-8 block w-full border border-border py-4 text-[12px] font-bold uppercase tracking-[0.16em] hover:border-primary"
+          >
+            Browse events
           </Link>
         </div>
       </div>
@@ -807,6 +879,9 @@ function ListEventPage() {
                   {previewValues.contactPhone && (
                     <p className="text-sm text-muted-foreground">{previewValues.contactPhone}</p>
                   )}
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Verified organizer status is granted by a SAC administrator after review.
+                  </p>
                 </div>
                 <div>
                   <h3 className="font-semibold">Entry</h3>
@@ -816,25 +891,6 @@ function ListEventPage() {
                       : "Free"}
                   </p>
                   <p className="text-sm text-muted-foreground">{previewValues.registrationInfo}</p>
-                </div>
-                <div className="md:col-span-2">
-                  <h3 className="font-semibold">Discovery details</h3>
-                  <p className="mt-2 text-sm text-muted-foreground">
-                    {[
-                      previewValues.mode,
-                      previewValues.audiences?.join(", "),
-                      previewValues.sports?.join(", "),
-                      previewValues.artsMedia?.join(", "),
-                      previewValues.gamingPlatforms?.join(", "),
-                      previewValues.accessibility?.join(", "),
-                      previewValues.availability?.join(", "),
-                    ]
-                      .filter(Boolean)
-                      .join(" · ") || "No optional filters selected"}
-                  </p>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    Verified organizer status is granted by a SAC administrator after review.
-                  </p>
                 </div>
                 {previewImageNames.length > 0 && (
                   <p className="text-sm text-muted-foreground sm:col-span-2">
@@ -898,8 +954,15 @@ function ListEventPage() {
               onChange={async (e) => {
                 const form = e.currentTarget;
                 const target = e.target;
+                setStepError("");
                 syncEventDateRangeValidity(form);
-                syncTimeFieldValues(form);
+                const section =
+                  target instanceof HTMLElement
+                    ? target.closest<HTMLElement>("[data-listing-section]")
+                    : null;
+                if (section?.dataset["validationAttempted"] === "true") {
+                  updateInvalidFieldStyles(section);
+                }
                 if (target instanceof HTMLInputElement && target.type === "file") {
                   target.setCustomValidity("");
                   const files = Array.from(target.files ?? []);
@@ -936,55 +999,48 @@ function ListEventPage() {
                 }
                 if (restored) autosaveForm(form);
               }}
-              onSubmit={(e) => {
-                e.preventDefault();
-                openPreview();
-              }}
               noValidate
-              className={cn(
-                "space-y-4",
-                validationAttempt > 0 &&
-                  "[&_input:invalid]:border-destructive [&_input:invalid]:ring-2 [&_input:invalid]:ring-destructive/30 [&_select:invalid]:border-destructive [&_select:invalid]:ring-2 [&_select:invalid]:ring-destructive/30 [&_textarea:invalid]:border-destructive [&_textarea:invalid]:ring-2 [&_textarea:invalid]:ring-destructive/30",
-              )}
+              className="space-y-4"
             >
               <Section
                 n="01"
                 title="Event details"
-                open={openSection === "01"}
-                onToggle={() => setOpenSection(openSection === "01" ? "" : "01")}
+                open={activeStep === "01"}
               >
-                <F l="Event name">
-                  <input
-                    name="eventName"
-                    required
-                    maxLength={120}
-                    className={field}
-                    placeholder="e.g. City Marathon"
-                  />
-                </F>
-                <F l="Domain">
-                  <select
-                    name="domain"
-                    required
-                    value={selectedDomain}
-                    onChange={(event) =>
-                      setSelectedDomain(
-                        isCategory(event.currentTarget.value) ? event.currentTarget.value : "",
-                      )
-                    }
-                    className={field}
-                  >
-                    <option value="" disabled>
-                      Select domain
-                    </option>
-                    {categories.map(({ name }) => (
-                      <option key={name} value={name}>
-                        {name}
+                <div className="grid grid-cols-2 gap-3 md:col-span-3">
+                  <F l="Event name" required>
+                    <input
+                      name="eventName"
+                      required
+                      maxLength={120}
+                      className={cn(field, "h-9")}
+                      placeholder="e.g. City Marathon"
+                    />
+                  </F>
+                  <F l="Domain" required>
+                    <select
+                      name="domain"
+                      required
+                      value={selectedDomain}
+                      onChange={(event) =>
+                        setSelectedDomain(
+                          isCategory(event.currentTarget.value) ? event.currentTarget.value : "",
+                        )
+                      }
+                      className={cn(field, "h-9")}
+                    >
+                      <option value="" disabled>
+                        Select domain
                       </option>
-                    ))}
-                  </select>
-                </F>
-                <F l="Event category">
+                      {categories.map(({ name }) => (
+                        <option key={name} value={name}>
+                          {name}
+                        </option>
+                      ))}
+                    </select>
+                  </F>
+                </div>
+                <F l="Event category" required>
                   <input
                     name="eventCategory"
                     required
@@ -993,7 +1049,7 @@ function ListEventPage() {
                     placeholder="e.g. Football"
                   />
                 </F>
-                <F l="Description" wide>
+                <F l="Description" wide required>
                   <textarea
                     name="description"
                     required
@@ -1003,22 +1059,31 @@ function ListEventPage() {
                     placeholder="What should attendees know?"
                   />
                 </F>
-                <F l="Event images (up to 6)" wide>
-                  <input
-                    name="eventImage"
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    disabled={imageProcessing}
-                    className={cn(
-                      field,
-                      "file:mr-3 file:border-0 file:bg-foreground file:px-3 file:py-1.5 file:text-[11px] file:font-bold file:uppercase file:tracking-[0.12em] file:text-background",
-                    )}
-                  />
+                <F l="Event images (up to 6)" wide required>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <div className="relative inline-flex h-10 items-center overflow-hidden rounded-md border border-input bg-background px-3 text-xs font-bold uppercase tracking-[0.12em] shadow-sm transition-colors hover:border-muted-foreground/50 focus-within:ring-2 focus-within:ring-foreground/10">
+                      <span>{imageProcessing ? "Processing…" : "Choose images"}</span>
+                      <input
+                        name="eventImage"
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        required={imageDataUrls.length === 0}
+                        disabled={imageProcessing}
+                        aria-label="Choose event images"
+                        className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
+                      />
+                    </div>
+                    <span aria-live="polite" className="text-sm text-muted-foreground">
+                      {imageDataUrls.length
+                        ? `${imageDataUrls.length} image${imageDataUrls.length === 1 ? "" : "s"} selected`
+                        : "No images selected"}
+                    </span>
+                  </div>
                   <span className="mt-2 block text-xs text-muted-foreground">
                     {imageDataUrls.length
-                      ? "New images are added to the current gallery. Remove images individually below."
-                      : "Optional. Select up to 6 images, up to 5 MB each."}{" "}
+                      ? "Add images to the current gallery. Remove images individually below."
+                      : "Required. Select at least 1 image, up to 6 images total, 5 MB each."}{" "}
                     Images are center-cropped to 3:4 and resized before saving.
                   </span>
                 </F>
@@ -1047,6 +1112,7 @@ function ListEventPage() {
                             const imageInput = form?.elements.namedItem("eventImage");
                             if (imageInput instanceof HTMLInputElement) {
                               imageInput.setCustomValidity("");
+                              if (updatedImages.length === 0) imageInput.value = "";
                             }
                             if (restored && form) autosaveForm(form, paid, updatedImages);
                           }}
@@ -1062,65 +1128,27 @@ function ListEventPage() {
 
               <Section
                 n="02"
-                title="Discovery filters"
-                open={openSection === "02"}
-                onToggle={() => setOpenSection(openSection === "02" ? "" : "02")}
-              >
-                <F l="Event format">
-                  <select name="mode" defaultValue="Offline" className={field}>
-                    {eventMetadataOptions.modes.map((mode) => (
-                      <option key={mode} value={mode}>
-                        {mode}
-                      </option>
-                    ))}
-                  </select>
-                </F>
-                <MultiSelectField
-                  legend="Audience"
-                  name="audiences"
-                  options={eventMetadataOptions.audiences}
-                  selectAll
-                />
-                <MultiSelectField
-                  legend="Sports"
-                  name="sports"
-                  options={eventMetadataOptions.sports}
-                  hidden={!domainMetadataFields.includes("sports")}
-                />
-                <MultiSelectField
-                  legend="Arts medium"
-                  name="artsMedia"
-                  options={eventMetadataOptions.artsMedia}
-                  hidden={!domainMetadataFields.includes("artsMedia")}
-                />
-                <MultiSelectField
-                  legend="Gaming platform"
-                  name="gamingPlatforms"
-                  options={eventMetadataOptions.gamingPlatforms}
-                  hidden={!domainMetadataFields.includes("gamingPlatforms")}
-                />
-                <MultiSelectField
-                  legend="Availability"
-                  name="availability"
-                  options={eventMetadataOptions.availability}
-                />
-              </Section>
-
-              <Section
-                n="03"
                 title="Date & location"
-                open={openSection === "03"}
-                onToggle={() => setOpenSection(openSection === "03" ? "" : "03")}
+                open={activeStep === "02"}
               >
-                <DateField label="Start date" name="eventDate" required />
-                <DateField
-                  label="Last day (optional)"
-                  name="eventEndDate"
-                  hint="Leave blank for a one-day event"
-                />
-                <TimeField label="Start time" name="startTime" required />
-                <TimeField label="End time (last day)" name="endTime" />
-                <F l="Venue" wide>
+                <div className="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2 md:col-span-3">
+                  <DateField label="Start date" name="eventDate" required />
+                  <DateField label="Last day" name="eventEndDate" />
+                </div>
+                <div className="grid grid-cols-2 gap-3 md:col-span-3">
+                  <TimeField
+                    label="Start time"
+                    name="startTime"
+                    value={valuesToRestore?.startTime ?? ""}
+                    required
+                  />
+                  <TimeField
+                    label="End time"
+                    name="endTime"
+                    value={valuesToRestore?.endTime ?? ""}
+                  />
+                </div>
+                <F l="Venue" wide required>
                   <input
                     name="venue"
                     required
@@ -1129,7 +1157,7 @@ function ListEventPage() {
                     placeholder="Venue name and address"
                   />
                 </F>
-                <F l="Live location link (optional)" wide>
+                <F l="Live location link" wide>
                   <input
                     name="locationLink"
                     type="url"
@@ -1138,24 +1166,35 @@ function ListEventPage() {
                     placeholder="Google Maps or live location URL"
                   />
                 </F>
-                <F l="City">
-                  <input name="city" required maxLength={60} className={field} />
-                </F>
-                <F l="State">
-                  <input name="state" required maxLength={60} className={field} />
-                </F>
+                <div className="grid grid-cols-2 gap-3 md:col-span-3">
+                  <F l="City" required>
+                    <input
+                      name="city"
+                      required
+                      maxLength={60}
+                      className={cn(field, "max-w-xs")}
+                    />
+                  </F>
+                  <F l="State" required>
+                    <input
+                      name="state"
+                      required
+                      maxLength={60}
+                      className={cn(field, "max-w-xs")}
+                    />
+                  </F>
+                </div>
               </Section>
 
               <Section
-                n="04"
+                n="03"
                 title="Organizer details"
-                open={openSection === "04"}
-                onToggle={() => setOpenSection(openSection === "04" ? "" : "04")}
+                open={activeStep === "03"}
               >
                 <F l="Organizer / organization name">
-                  <input name="organizerName" required maxLength={120} className={field} />
+                  <input name="organizerName" maxLength={120} className={field} />
                 </F>
-                <F l="Contact email">
+                <F l="Contact email" required>
                   <input
                     name="contactEmail"
                     required
@@ -1164,7 +1203,7 @@ function ListEventPage() {
                     className={field}
                   />
                 </F>
-                <F l="Contact phone">
+                <F l="Contact phone" required>
                   <input
                     name="contactPhone"
                     required
@@ -1182,10 +1221,9 @@ function ListEventPage() {
               </Section>
 
               <Section
-                n="05"
+                n="04"
                 title="Ticketing / registration"
-                open={openSection === "05"}
-                onToggle={() => setOpenSection(openSection === "05" ? "" : "05")}
+                open={activeStep === "04"}
               >
                 <div className="sm:col-span-2">
                   <span className={label}>Entry</span>
@@ -1211,8 +1249,13 @@ function ListEventPage() {
                     ))}
                   </div>
                 </div>
-                <div className={paid === "paid" ? "contents" : "hidden"}>
-                  <F l="General ticket price — INR">
+                <div
+                  className={cn(
+                    "grid grid-cols-2 gap-3 md:col-span-3",
+                    paid !== "paid" && "hidden",
+                  )}
+                >
+                  <F l="General ticket price — INR" required={paid === "paid"}>
                     <input
                       name="generalTicketPrice"
                       type="number"
@@ -1222,11 +1265,11 @@ function ListEventPage() {
                       step={1}
                       required={paid === "paid"}
                       readOnly={paid !== "paid"}
-                      className={field}
+                      className={cn(field, "h-9 px-2")}
                       placeholder="499"
                     />
                   </F>
-                  <F l="VIP ticket price — INR (optional)">
+                  <F l="VIP ticket price — INR">
                     <input
                       name="vipTicketPrice"
                       type="number"
@@ -1235,7 +1278,7 @@ function ListEventPage() {
                       max={99999999}
                       step={1}
                       readOnly={paid !== "paid"}
-                      className={field}
+                      className={cn(field, "h-9 px-2")}
                       placeholder="999"
                     />
                   </F>
@@ -1253,7 +1296,7 @@ function ListEventPage() {
                     }
                   />
                 </F>
-                <F l="Registration link (optional)">
+                <F l="Registration link">
                   <input
                     name="registrationLink"
                     type="url"
@@ -1269,22 +1312,48 @@ function ListEventPage() {
                   {draftError}
                 </p>
               )}
+              {stepError && (
+                <p role="alert" className="text-sm text-destructive">
+                  {stepError}
+                </p>
+              )}
               <div className="flex flex-col gap-3 sm:flex-row">
+                {activeStep !== "01" && (
+                  <button
+                    type="button"
+                    onClick={goToPreviousStep}
+                    className="inline-flex min-h-11 w-full items-center justify-center border border-foreground py-3 text-[12px] font-bold uppercase tracking-[0.16em] transition-transform hover:-translate-y-0.5 sm:w-auto sm:px-8"
+                  >
+                    Back
+                  </button>
+                )}
                 <button
                   type="button"
-                  disabled={imageProcessing}
+                  disabled={imageProcessing || savingListing}
                   onClick={() => saveListing("draft")}
                   className="inline-flex min-h-11 w-full items-center justify-center gap-2 border border-foreground py-3 text-[12px] font-bold uppercase tracking-[0.16em] transition-transform hover:-translate-y-0.5 disabled:opacity-50 sm:w-auto sm:px-8"
                 >
                   <Save className="h-4 w-4" /> Save draft
                 </button>
-                <button
-                  type="submit"
-                  disabled={imageProcessing}
-                  className="inline-flex min-h-11 w-full items-center justify-center gap-2 bg-primary py-3 text-[12px] font-bold uppercase tracking-[0.16em] text-primary-foreground transition-transform hover:-translate-y-0.5 disabled:opacity-50 sm:w-auto sm:px-8"
-                >
-                  <Eye className="h-4 w-4" /> Preview event
-                </button>
+                {activeStep === "04" ? (
+                  <button
+                    type="button"
+                    onClick={openPreview}
+                    disabled={imageProcessing || savingListing}
+                    className="inline-flex min-h-11 w-full items-center justify-center gap-2 bg-primary py-3 text-[12px] font-bold uppercase tracking-[0.16em] text-primary-foreground transition-transform hover:-translate-y-0.5 disabled:opacity-50 sm:w-auto sm:px-8"
+                  >
+                    <Eye className="h-4 w-4" /> Preview event
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={imageProcessing || savingListing}
+                    onClick={goToNextStep}
+                    className="inline-flex min-h-11 w-full items-center justify-center bg-primary py-3 text-[12px] font-bold uppercase tracking-[0.16em] text-primary-foreground transition-transform hover:-translate-y-0.5 disabled:opacity-50 sm:w-auto sm:px-8"
+                  >
+                    Next
+                  </button>
+                )}
               </div>
               <p className="text-xs text-muted-foreground">
                 Your unfinished form autosaves in this browser. Saved drafts and submissions are

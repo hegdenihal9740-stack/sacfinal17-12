@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { renderHook } from "@testing-library/react";
+import { useSacAccount } from "@/lib/auth";
 import type { EventListingDraft } from "@/lib/event-listings";
 import {
   appendEventListingImages,
@@ -17,7 +19,13 @@ import {
   saveEventListingDraft,
   syncEventListingDraft,
   updateEventListingStatus,
+  useEventListingDrafts,
 } from "@/lib/event-listings";
+
+vi.mock("@/lib/auth", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/auth")>();
+  return { ...actual, useSacAccount: vi.fn() };
+});
 
 const storage = new Map<string, string>();
 Object.defineProperty(globalThis, "localStorage", {
@@ -37,6 +45,27 @@ Object.defineProperty(globalThis, "localStorage", {
 describe("event listing drafts", () => {
   beforeEach(() => {
     localStorage.clear();
+  });
+
+  it("does not request private event listings for personal accounts", () => {
+    vi.mocked(useSacAccount).mockReturnValue({
+      id: "account-1",
+      name: "Personal account",
+      email: "personal@example.com",
+      roles: ["member"],
+    });
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      const { result } = renderHook(() => useEventListingDrafts());
+
+      expect(result.current).toEqual([]);
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.mocked(useSacAccount).mockReset();
+    }
   });
 
   it("keeps contact phone input to the first 10 digits", () => {

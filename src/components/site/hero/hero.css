@@ -4,7 +4,7 @@
 .sh-track{height:100vh;height:100svh;position:relative}
 .sh-hero{position:relative;height:100vh;height:100svh;overflow:hidden}
 .sh-stage{position:absolute;inset:0;animation:sh-si 1.7s cubic-bezier(.16,.8,.2,1) .5s both}@keyframes sh-si{from{transform:scale(1.07)}}
-.sh-hero .bg{position:absolute;inset:0;z-index:0;will-change:clip-path}
+.sh-hero .bg{position:absolute;inset:0;z-index:0}
 .sh-hero .bg::before{content:"";position:absolute;inset:0;background:radial-gradient(55% 60% at 6% 96%,var(--rm),transparent 62%),radial-gradient(45% 50% at 96% 6%,var(--rm2),transparent 60%)}
 .sh-hero .w,.sh-hero .fig,.sh-hero .tl,.sh-hero .tr{position:absolute}
 .sh-hero .w,.sh-hero .gl,.sh-hero .f,.sh-hero .tl,.sh-hero .tr{will-change:transform,opacity}

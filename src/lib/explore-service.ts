@@ -2,10 +2,24 @@ import { useEffect, useSyncExternalStore } from "react";
 import { apiRequest } from "./api";
 import { useSacAuth } from "./auth";
 
-type State = { follows: Record<string, boolean> };
+type FollowCounts = {
+  followersCount: number;
+  followingCount: number;
+  connectionsCount: number;
+  connectedCount: number;
+  connectCount: number;
+};
+type State = { follows: Record<string, boolean> } & FollowCounts;
 const KEY = "sac-explore-state";
 const MIGRATED_KEY = "sac-follows-migrated-v1";
-const INITIAL: State = { follows: {} };
+const INITIAL: State = {
+  follows: {},
+  followersCount: 0,
+  followingCount: 0,
+  connectionsCount: 0,
+  connectedCount: 0,
+  connectCount: 0,
+};
 let state: State = INITIAL;
 let loadedForUser: string | null = null;
 const listeners = new Set<() => void>();
@@ -39,9 +53,16 @@ async function loadFollows(userId: string) {
       }
       localStorage.setItem(MIGRATED_KEY, "true");
     }
-    const result = await apiRequest<{ items: string[] }>("/sac/follows");
+    const result = await apiRequest<{ items: string[] } & FollowCounts>("/sac/follows");
     if (loadedForUser === userId) {
-      commit({ follows: Object.fromEntries(result.items.map((handle) => [handle.toLowerCase(), true])) });
+      commit({
+        follows: Object.fromEntries(result.items.map((handle) => [handle.toLowerCase(), true])),
+        followersCount: result.followersCount,
+        followingCount: result.followingCount,
+        connectionsCount: result.connectionsCount,
+        connectedCount: result.connectedCount,
+        connectCount: result.connectCount,
+      });
     }
   } catch (error) {
     loadedForUser = null;
@@ -77,14 +98,34 @@ export function toast(message: string) {
   if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("explore-toast", { detail: message }));
 }
 
-export async function toggleFollow(profileId: string): Promise<void> {
+export async function toggleFollow(
+  profileId: string,
+): Promise<FollowCounts & { notificationsAvailable: boolean }> {
   if (!/^[a-zA-Z0-9._-]{1,120}$/.test(profileId)) throw new Error("This profile cannot be followed.");
   const normalized = profileId.toLowerCase();
   const previous = state;
   const following = !isFollowing(previous, normalized);
-  commit({ follows: { ...previous.follows, [normalized]: following } });
+  commit({
+    ...previous,
+    follows: { ...previous.follows, [normalized]: following },
+    followingCount: Math.max(0, previous.followingCount + (following ? 1 : -1)),
+  });
   try {
-    await apiRequest(`/sac/follows/${encodeURIComponent(normalized)}`, { method: following ? "PUT" : "DELETE" });
+    const result = await apiRequest<
+      FollowCounts & { currentUserCounts: FollowCounts; notificationsAvailable: boolean }
+    >(
+      `/sac/follows/${encodeURIComponent(normalized)}`,
+      { method: following ? "PUT" : "DELETE" },
+    );
+    commit({ ...state, ...result.currentUserCounts });
+    return {
+      followersCount: result.followersCount,
+      followingCount: result.followingCount,
+      connectionsCount: result.connectionsCount,
+      connectedCount: result.connectedCount,
+      connectCount: result.connectCount,
+      notificationsAvailable: result.notificationsAvailable,
+    };
   } catch (error) {
     commit(previous);
     throw error;

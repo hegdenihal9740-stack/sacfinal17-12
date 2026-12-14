@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { PageHero } from "@/components/site/PageHero";
+import { isBusinessAccount, useSacAuth } from "@/lib/auth";
 
 export const Route = createFileRoute("/organizers")({
   head: () => ({
@@ -12,12 +13,19 @@ export const Route = createFileRoute("/organizers")({
       { name: "twitter:card", content: "summary_large_image" },
     ],
   }),
-  component: () => (
+  component: OrganizersPage,
+});
+
+function OrganizersPage() {
+  const { account, ready } = useSacAuth();
+  const canListEvents = ready && (!account || isBusinessAccount(account));
+
+  return (
     <>
       <PageHero eyebrow="For organizers" title="Put it on the map." text="Publish your event, reach your audience, manage registrations and grow your community.">
         <div className="mt-8 flex flex-wrap gap-3">
-          <Link to="/list-event" className="inline-block bg-primary px-6 py-4 text-[12px] font-bold uppercase tracking-[0.16em] text-primary-foreground">List an event</Link>
-          <Link to="/organizer-dashboard" className="inline-block border border-ink-border px-6 py-4 text-[12px] font-bold uppercase tracking-[0.16em] hover:border-ink-foreground">Organizer dashboard</Link>
+          {canListEvents && <Link to="/list-event" className="inline-block bg-primary px-6 py-4 text-[12px] font-bold uppercase tracking-[0.16em] text-primary-foreground">List an event</Link>}
+          {(!account || isBusinessAccount(account)) && <Link to="/organizer-dashboard" className="inline-block border border-ink-border px-6 py-4 text-[12px] font-bold uppercase tracking-[0.16em] hover:border-ink-foreground">Organizer dashboard</Link>}
         </div>
       </PageHero>
       <div className="mx-auto grid max-w-[1480px] items-stretch gap-px bg-border px-0 sm:grid-cols-2 xl:grid-cols-4">
@@ -30,5 +38,5 @@ export const Route = createFileRoute("/organizers")({
         ))}
       </div>
     </>
-  ),
-});
+  );
+}

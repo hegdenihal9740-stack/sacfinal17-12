@@ -6,6 +6,7 @@ import { EventGrid } from "@/components/site/EventGrid";
 import { categories } from "@/lib/data";
 import { eventMetadataOptions, filterAndSortEvents, type EventSort } from "@/lib/event-filters";
 import { usePublicEventListingsState } from "@/lib/event-listings";
+import { isBusinessAccount, useSacAuth } from "@/lib/auth";
 
 const schema = z.object({
   q: z.string().optional(),
@@ -71,6 +72,8 @@ function FilterCheckboxGroup<T extends string>({
 
 function EventsPage() {
   const s = Route.useSearch();
+  const { account, ready } = useSacAuth();
+  const canListEvents = ready && (!account || isBusinessAccount(account));
   const navigate = useNavigate({ from: "/events" });
   const set = (patch: Partial<z.infer<typeof schema>>) => navigate({ to: ".", search: { ...s, ...patch } });
   const listingsState = usePublicEventListingsState();
@@ -189,7 +192,7 @@ function EventsPage() {
               <h2 className="font-display text-3xl">{submittedEvents.length ? "No events match these filters" : "No events listed yet"}</h2>
               <p className="mt-2 text-sm text-muted-foreground">Published events matching these filters will appear here.</p>
               {filtersActive && <button type="button" onClick={() => set({ q: undefined, city: undefined, category: undefined, date: undefined, maxPrice: undefined, free: undefined, modes: undefined, audiences: undefined, sports: undefined, artsMedia: undefined, gamingPlatforms: undefined, accessibility: undefined, availability: undefined, verifiedOnly: undefined })} className="col-span-4 mt-5 text-sm font-semibold text-primary underline underline-offset-4">Clear filters</button>}
-              <div><Link to="/list-event" className="mt-6 inline-block bg-primary px-6 py-3 text-[11px] font-bold uppercase tracking-[0.14em] text-primary-foreground">List an event</Link></div>
+              {canListEvents && <div><Link to="/list-event" className="mt-6 inline-block bg-primary px-6 py-3 text-[11px] font-bold uppercase tracking-[0.14em] text-primary-foreground">List an event</Link></div>}
             </div>
           )}
         </div>

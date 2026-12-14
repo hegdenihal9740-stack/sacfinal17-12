@@ -8,10 +8,9 @@ import { OrganizerProfileLink } from "@/components/site/OrganizerProfileLink";
 import { heroCriticalCss, heroScrollResetScript } from "@/components/site/hero/critical";
 import { useScrollMotion } from "@/components/site/motion";
 import { categories } from "@/lib/data";
-import { formatEventDateRange, usePublicEventListings } from "@/lib/event-listings";
+import { formatEventDateRange, usePublicEventListingsState } from "@/lib/event-listings";
 import { getEventTiming } from "@/lib/event-filters";
 import { formatTimeForDisplay } from "@/lib/event-inputs";
-import indiaMap from "@/assets/india-map.png";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -53,7 +52,7 @@ function Eyebrow({ children, dark }: { children: React.ReactNode; dark?: boolean
 function Home() {
   const ref = useRef<HTMLDivElement>(null);
   useScrollMotion(ref);
-  const submittedEvents = usePublicEventListings();
+  const { events: submittedEvents, loading: eventsLoading, error: eventsError } = usePublicEventListingsState();
   const now = new Date();
   const ongoingEvents = submittedEvents.filter((event) => getEventTiming(event, now) === "ongoing");
   const upcomingEvents = submittedEvents
@@ -62,8 +61,6 @@ function Home() {
       (a.eventDateISO ?? "9999-12-31").localeCompare(b.eventDateISO ?? "9999-12-31") ||
       a.time.localeCompare(b.time),
     );
-  const cities = [...new Set(submittedEvents.map((event) => event.city).filter(Boolean))].slice(0, 9);
-
   return (
     <div ref={ref}>
       <Hero />
@@ -200,51 +197,13 @@ function Home() {
               );
             })}
           </div>
-          {upcomingEvents.length === 0 && <p className="py-8 text-sm text-muted-foreground">No upcoming events yet.</p>}
-        </div>
-      </section>
-
-      {/* DISCOVER INDIA */}
-      <section className="relative overflow-hidden bg-ink-soft text-ink-foreground">
-        <div className="mx-auto grid max-w-[1480px] items-center gap-6 px-5 py-8 md:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)] md:gap-6 md:px-8 md:py-10">
-          <div className="relative z-10">
-            <Eyebrow dark>Across India</Eyebrow>
-            <Lines text={["Discover", "EVENTS IN YOUR LOCALITY"]} className="text-[12vw] md:text-[6vw] xl:text-[96px]" />
-            <p data-reveal className="mt-4 max-w-md text-lg text-ink-muted">
-              Explore experiences across India and discover what's happening near you.
-            </p>
-            <ul data-reveal className="mt-6 grid grid-cols-2 border-t border-ink-border sm:grid-cols-3">
-              {cities.map((c) => (
-                <li key={c} className="border-b border-ink-border">
-                  <Link to="/events" search={{ city: c }} className="group flex items-center justify-between py-3.5 pr-4 text-sm font-semibold uppercase tracking-[0.14em] hover:text-primary">
-                    {c} <ArrowUpRight className="h-3.5 w-3.5 opacity-0 transition-opacity group-hover:opacity-100" />
-                  </Link>
-                </li>
-              ))}
-              {cities.length === 0 && <li className="col-span-2 py-4 text-sm text-ink-muted sm:col-span-3">Event locations will appear here as listings are published.</li>}
-            </ul>
-            <Link to="/events" className="mt-6 inline-flex items-center gap-3 bg-primary px-6 py-3.5 text-[12px] font-bold uppercase tracking-[0.16em] text-primary-foreground">
-              Explore events near you <ArrowRight className="h-4 w-4" />
-            </Link>
-          </div>
-          <div className="relative w-full max-w-[560px] md:justify-self-end">
-            <img src={indiaMap} alt="Illustrated map of India" width={1024} height={1152} loading="lazy" data-parallax="6" className="h-auto w-full drop-shadow-[0_0_40px_rgba(239,68,68,0.18)]" />
-          </div>
-        </div>
-      </section>
-
-      {/* ORGANIZER CTA */}
-      <section className="grain relative overflow-hidden bg-ink text-ink-foreground">
-        <div aria-hidden className="absolute -right-[10vw] top-1/2 h-[60vw] w-[60vw] -translate-y-1/2 rounded-full bg-[radial-gradient(circle,var(--color-primary)_0%,transparent_60%)] opacity-25" />
-        <div className="relative mx-auto max-w-[1480px] px-5 py-16 md:px-8 md:py-20">
-          <Lines text={["Have an event?", "Put it on the map."]} className="text-[13vw] md:text-[8vw] xl:text-[132px] [&_span:last-child_span]:text-primary" />
-          <div className="mt-6 flex flex-col gap-6 md:mt-8 md:flex-row md:items-end md:justify-between">
-            <p data-reveal className="max-w-md text-lg text-ink-muted">Publish your event, reach your audience, manage registrations and grow your community.</p>
-            <div data-reveal className="flex flex-wrap gap-3">
-              <Link to="/list-event" className="bg-primary px-6 py-4 text-[12px] font-bold uppercase tracking-[0.16em] text-primary-foreground">List an event</Link>
-              <Link to="/organizers" className="border border-ink-border px-6 py-4 text-[12px] font-bold uppercase tracking-[0.16em] hover:border-ink-foreground">For organizers</Link>
-            </div>
-          </div>
+          {eventsLoading ? (
+            <p className="py-8 text-sm text-muted-foreground">Loading upcoming events…</p>
+          ) : eventsError ? (
+            <p role="alert" className="py-8 text-sm text-destructive">Upcoming events couldn’t be loaded. Please try again later.</p>
+          ) : upcomingEvents.length === 0 ? (
+            <p className="py-8 text-sm text-muted-foreground">No upcoming events yet.</p>
+          ) : null}
         </div>
       </section>
 

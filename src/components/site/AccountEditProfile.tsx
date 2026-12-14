@@ -35,7 +35,7 @@ export function AccountEditProfile() {
   const edits: Edits = profile ?? {};
   const fullName = edits.fullName || account?.name || "You";
   const defaultHandle = (account?.email.split("@")[0] ?? "").toLowerCase().replace(/[^a-z0-9._-]/g, "");
-  const username = edits.username || defaultHandle;
+  const username = account?.username || edits.username || defaultHandle;
 
   return (
     <ResponsiveOverlay open={isOpen} onOpenChange={(o) => { setOpen(o); if (!o) setPhotoDraft(undefined); }} title="Edit profile">

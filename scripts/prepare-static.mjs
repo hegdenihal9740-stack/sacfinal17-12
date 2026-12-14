@@ -32,6 +32,9 @@ await writeFile(
   join(outputDirectory, ".htaccess"),
   [
     "RewriteEngine On",
+    "RewriteCond %{HTTPS} !=on",
+    "RewriteCond %{HTTP:X-Forwarded-Proto} !https [NC]",
+    "RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L,NE]",
     "RewriteCond %{HTTP_HOST} ^admin\\.saccommunity\\.com$ [NC]",
     "RewriteRule ^$ https://admin.saccommunity.com/admin/ [R=302,L]",
     "RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]",
@@ -40,7 +43,7 @@ await writeFile(
     "RewriteCond %{REQUEST_FILENAME} !-d",
     "RewriteRule ^ index.html [END]",
     "",
-    "<FilesMatch \"^\\.env\">",
+    '<FilesMatch "^\\.env">',
     "  Require all denied",
     "</FilesMatch>",
     "",

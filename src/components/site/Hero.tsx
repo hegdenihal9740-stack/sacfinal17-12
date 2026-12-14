@@ -99,9 +99,6 @@ export function Hero() {
       const im = new Image();
       im.src = s.img;
     });
-    return () => {
-      history.scrollRestoration = "auto";
-    };
   }, []);
 
   useEffect(() => {
@@ -109,6 +106,9 @@ export function Hero() {
     const reduce = matchMedia("(prefers-reduced-motion:reduce)").matches;
     let vh = innerHeight, disp = 0, frame = 0, current = 0, cur = -1;
     const show = (e: HTMLElement, on: boolean) => { e.style.visibility = on ? "visible" : "hidden"; };
+    const setBackdropWillChange = (enabled: boolean) => {
+      L.forEach((layer) => { layer.bg.style.willChange = enabled ? "clip-path" : "auto"; });
+    };
 
     function render(pos: number) {
       const W = innerWidth, H = vh, mobile = W < 700 || W < vh, m = mobile ? 0.6 : 1, cx = W / 2, cy = H * 0.55, R = Math.hypot(Math.max(cx, W - cx), Math.max(cy, H - cy));
@@ -167,10 +167,12 @@ export function Hero() {
       current = next;
       cancelAnimationFrame(frame);
       if (reduce) {
+        setBackdropWillChange(false);
         disp = next;
         render(disp);
         return;
       }
+      setBackdropWillChange(true);
       const from = disp, start = performance.now(), duration = 650;
       const animate = (now: number) => {
         const t = clamp((now - start) / duration, 0, 1);
@@ -178,7 +180,11 @@ export function Hero() {
         disp = from + (next - from) * e;
         render(disp);
         if (t < 1) frame = requestAnimationFrame(animate);
-        else { disp = next; render(disp); }
+        else {
+          disp = next;
+          render(disp);
+          setBackdropWillChange(false);
+        }
       };
       frame = requestAnimationFrame(animate);
     }
@@ -202,6 +208,7 @@ export function Hero() {
       removeEventListener("resize", onResize);
       removeEventListener("keydown", onKey);
       cancelAnimationFrame(frame);
+      setBackdropWillChange(false);
     };
   }, []);
 
