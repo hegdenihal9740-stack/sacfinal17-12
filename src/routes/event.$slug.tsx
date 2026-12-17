@@ -1,10 +1,9 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { BadgeCheck, Bookmark, CalendarDays, MapPin, Share2, Clock, ArrowLeft, Heart } from "lucide-react";
-import { formatPrice, type EventTicketTier, type TicketType } from "@/lib/data";
+import { formatPrice } from "@/lib/data";
 import { toggleSaved, useSaved } from "@/lib/saved";
 import { usePublicEventListingsState } from "@/lib/event-listings";
-import { createBooking } from "@/lib/bookings";
 import { AUTH_RETURN_KEY, useSacAuth } from "@/lib/auth";
 import { apiRequest } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -186,13 +185,11 @@ function EventLikeButton({ slug }: { slug: string }) {
 function EventDetail() {
   const { slug } = Route.useParams();
   const saved = useSaved();
-  const { account } = useSacAuth();
   const listings = usePublicEventListingsState();
   const event = listings.events.find((item) => item.slug === slug);
   const isSubmittedEvent = slug.startsWith("submitted-");
   const e = event ?? null;
   const [notice, setNotice] = useState("");
-  const [selectedTicketType, setSelectedTicketType] = useState<TicketType>("general");
   if (!e) {
     if (listings.loading) return <p className="px-5 py-40 text-center text-muted-foreground">Loading event…</p>;
     if (listings.error) return <p role="alert" className="px-5 py-40 text-center text-destructive">{listings.error}</p>;
@@ -202,24 +199,8 @@ function EventDetail() {
   const locationHref = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${e.venue}, ${e.city}, ${e.state}`)}`;
   const images = e.gallery?.length ? e.gallery : e.img ? [e.img] : [];
   const hasImages = images.length > 0;
-  const fallbackTier: EventTicketTier = { type: "general", label: "General", price: e.price };
-  const ticketTiers = e.ticketTiers?.length ? e.ticketTiers : [fallbackTier];
-  const selectedTier = ticketTiers.find((tier) => tier.type === selectedTicketType) ?? ticketTiers[0]!;
   const isSaved = saved.includes(e.slug) || saved.includes(`event:${e.slug}`);
   const schedule = [["Opening", e.time], ["Main programme", "+90 min"], ["Close", "+4 hrs"]];
-  const bookEvent = () => {
-    if (!account) {
-      localStorage.setItem(AUTH_RETURN_KEY, window.location.pathname);
-      window.location.assign("/login");
-      return;
-    }
-    setNotice("");
-    void createBooking(e.slug, selectedTier.type).then((booking) => {
-      setNotice(`${selectedTier.label} ticket request ${booking.code} received for ${formatPrice(booking.totalPrice)}. Payment is not collected on this site; your booking is pending confirmation.`);
-    }).catch((error) => {
-      setNotice(error instanceof Error ? error.message : "Could not reserve this event.");
-    });
-  };
 
   return (
     <>
@@ -237,34 +218,8 @@ function EventDetail() {
             <div className="border-2 border-foreground p-4">
               <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-muted-foreground">Tickets from</p>
               <p className="font-display text-6xl text-primary">{formatPrice(e.price)}</p>
-              {ticketTiers.length > 1 && (
-                <fieldset className="mt-4 space-y-2">
-                  <legend className="text-[11px] font-bold uppercase tracking-[0.16em] text-muted-foreground">Choose ticket type</legend>
-                  {ticketTiers.map((tier) => (
-                    <label key={tier.type} className="flex cursor-pointer items-center justify-between gap-3 border p-3 text-sm">
-                      <span className="flex items-center gap-2">
-                        <input
-                          type="radio"
-                          name="ticketType"
-                          value={tier.type}
-                          checked={selectedTier.type === tier.type}
-                          onChange={() => setSelectedTicketType(tier.type)}
-                          className="accent-primary"
-                        />
-                        {tier.label}
-                      </span>
-                      <span className="font-semibold">{formatPrice(tier.price)}</span>
-                    </label>
-                  ))}
-                </fieldset>
-              )}
               {e.registrationLink && (
                 <a href={e.registrationLink} target="_blank" rel="noreferrer" className="mt-3 block border border-primary py-3 text-center text-[12px] font-bold uppercase tracking-[0.16em] text-primary">Organizer registration</a>
-              )}
-              {(!e.registrationLink || e.ticketTiers?.length) && (
-                <button type="button" onClick={bookEvent} className="mt-3 block w-full bg-primary py-3 text-center text-[12px] font-bold uppercase tracking-[0.16em] text-primary-foreground">
-                  {e.price === 0 ? "Register free" : `Request ${selectedTier.label} ticket`}
-                </button>
               )}
               {notice && <p role="status" className="mt-3 text-sm text-muted-foreground">{notice}</p>}
               <div className="mt-2 grid grid-cols-2 gap-2">

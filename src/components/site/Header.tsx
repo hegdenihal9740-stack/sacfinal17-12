@@ -41,6 +41,7 @@ export function Header() {
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const notificationRef = useRef<HTMLDivElement>(null);
   const { account, ready: authReady } = useSacAuth();
   const profilePhoto = useProfilePhoto();
   const profileInitials = (account?.name || "You").trim().slice(0, 2).toUpperCase();
@@ -127,6 +128,23 @@ export function Header() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
+  useEffect(() => {
+    if (!notificationOpen) return;
+    const away = (event: PointerEvent) => {
+      if (notificationRef.current && !notificationRef.current.contains(event.target as Node)) {
+        setNotificationOpen(false);
+      }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setNotificationOpen(false);
+    };
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", away);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [notificationOpen]);
 
   const solid = scrolled || !onHero;
 
@@ -186,7 +204,7 @@ export function Header() {
               </>
             )}
             {signedIn && (
-              <div className="relative">
+              <div ref={notificationRef} className="relative">
                 <button
                   type="button"
                   aria-label={unreadNotifications ? `Notifications, ${unreadNotifications} unread` : "Notifications"}

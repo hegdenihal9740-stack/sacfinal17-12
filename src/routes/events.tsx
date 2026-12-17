@@ -127,7 +127,7 @@ function EventsPage() {
           </label>
           <details className="col-span-4 border-t pt-4">
             <summary className="cursor-pointer text-[11px] font-bold uppercase tracking-[0.2em]">More filters</summary>
-            <div className="mt-4 grid grid-cols-2 gap-5 min-[400px]:grid-cols-4 lg:block lg:space-y-5">
+            <div className="mt-4 grid grid-cols-2 gap-5 min-[400px]:grid-cols-4 lg:grid-cols-2">
               <FilterCheckboxGroup label="Mode" options={eventMetadataOptions.modes} selected={s.modes} onToggle={(value) => set({ modes: toggleValue(s.modes, value) })} />
               <FilterCheckboxGroup label="Audience" options={eventMetadataOptions.audiences} selected={s.audiences} onToggle={(value) => set({ audiences: toggleValue(s.audiences, value) })} />
               <FilterCheckboxGroup label="Sport" options={eventMetadataOptions.sports} selected={s.sports} onToggle={(value) => set({ sports: toggleValue(s.sports, value) })} />
