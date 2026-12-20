@@ -52,10 +52,10 @@ Returning Google users sign in directly. New Google users are sent to the regist
 
 ### Deploy the admin subdomain
 
-The admin subdomain is a static frontend that reuses the existing PHP API at `https://saccommunity.com/php-api`; it does not need its own database or a copy of the PHP backend.
+The admin subdomain is a static frontend that reuses the PHP API at `https://api.saccommunity.com`; it does not need its own database or a copy of the PHP backend.
 
 1. In cPanel, create `admin.saccommunity.com` with its own document root and enable SSL.
-2. Confirm the existing API is live at `https://saccommunity.com/php-api/health`.
+2. Confirm the existing API is live at `https://api.saccommunity.com/health`.
 3. Build the admin package from the project root:
 
    ```powershell
@@ -67,7 +67,7 @@ The admin subdomain is a static frontend that reuses the existing PHP API at `ht
 5. Keep `SAC_ADMIN_KEY` on the existing PHP API server in its private `.env.local`. It must be at least 15 characters, and exactly one account must have the `admin` role in `user_roles`. The key is entered on the admin sign-in page and is never embedded in the frontend.
 6. Visit `https://admin.saccommunity.com/`; its rewrite sends the root URL to `/admin/`. If the page loads but cannot sign in, verify the API health URL, the server-side admin key, and the admin role.
 
-The PHP API allows requests from `https://admin.saccommunity.com`. If the API is moved to another host, keep that origin in its CORS allowlist. DNS, SSL, and cPanel file upload must be configured by the domain/hosting owner; this repository cannot publish the subdomain by itself.
+The PHP API allows requests from `https://web.saccommunity.com` and `https://admin.saccommunity.com`. If the frontend origin changes, add it to the API's CORS allowlist. DNS, SSL, and cPanel file upload must be configured by the domain/hosting owner; this repository cannot publish the subdomains by itself.
 
 ### Deploy on cPanel
 
@@ -102,14 +102,14 @@ SAC_DB_USER="cpanel_database_user"
 SAC_DB_PASS="database-password"
 SAC_ADMIN_KEY="your-private-random-key-of-at-least-15-characters"
 SAC_MEDIA_SIGNING_KEY="generate-a-long-random-value"
-SAC_APP_URL="https://saccommunity.com"
+SAC_APP_URL="https://web.saccommunity.com"
 SAC_API_URL="https://api.saccommunity.com"
 SAC_GOOGLE_CLIENT_ID="your-client-id"
 SAC_GOOGLE_CLIENT_SECRET="your-new-client-secret"
 SAC_GOOGLE_REDIRECT_URI="https://api.saccommunity.com/auth/google/callback"
 ```
 
-Use the database credentials created in cPanel, not the local XAMPP root credentials. Put `.env.local` one directory above `config.php` (for example in `public_html/.env.local`), and set `php/storage` writable by the PHP account for uploaded media. By default, production frontend builds use `/php-api` on the same origin (rewritten by `.htaccess` to `php/index.php`), so `dist/` works on any domain out of the box. If you host the API on a separate subdomain such as `api.saccommunity.com`, point it at a document root containing `php/`, keep `.htaccess`, register `https://api.saccommunity.com/auth/google/callback` in Google Cloud, and set `VITE_PHP_API_URL=https://api.saccommunity.com` at build time. Confirm `/php-api/health` returns `{"ok":true,"backend":"php"}` and `/php-api/sac/events` returns JSON after the database and schema are configured. Do not upload local secrets or reuse any credential that has been exposed.
+Use the database credentials created in cPanel, not the local XAMPP root credentials. Put `.env.local` one directory above `config.php` (for example in the API document root), and set `php/storage` writable by the PHP account for uploaded media. For this deployment, upload the static frontend from `dist/` to the `web.saccommunity.com` document root, and upload the contents of `dist/php/` to the `api.saccommunity.com` document root. Set `SAC_APP_URL="https://web.saccommunity.com"` and `SAC_API_URL="https://api.saccommunity.com"` in the API server's private `.env.local`; the former is used for OAuth returns and password-reset links. Register `https://api.saccommunity.com/auth/google/callback` in Google Cloud, and set `VITE_PHP_API_URL=https://api.saccommunity.com` at build time. Confirm `https://api.saccommunity.com/health` returns `{"ok":true,"backend":"php"}` and `https://api.saccommunity.com/sac/events` returns JSON after the database and schema are configured. Do not upload local secrets or reuse any credential that has been exposed.
 
 ### Build a static frontend for PHP hosting
 

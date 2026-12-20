@@ -10,6 +10,7 @@ $allowedOrigins = [
     'http://localhost:8083',
     'https://saccommunity.com',
     'https://www.saccommunity.com',
+    'https://web.saccommunity.com',
     'https://admin.saccommunity.com',
 ];
 if (in_array($origin, $allowedOrigins, true)) {
